@@ -35,6 +35,65 @@ router.get('/seguimientos', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), a
   }
 });
 
+// Borrar toda la información operativa y contable de la empresa (conserva usuarios y empresas)
+router.delete('/reset-datos', verificarAcceso(['ADMIN']), async (req, res) => {
+  let client;
+  try {
+    client = await db.connect();
+    await client.query('BEGIN');
+    await client.query(`DELETE FROM seguimientos WHERE empresa_id = $1`, [req.usuario.empresa_id]);
+    await client.query(`DELETE FROM movimientos_contables WHERE empresa_id = $1`, [
+      req.usuario.empresa_id
+    ]);
+    await client.query(`DELETE FROM lotes WHERE empresa_id = $1`, [req.usuario.empresa_id]);
+    await client.query('COMMIT');
+    return res.json({
+      ok: true,
+      mensaje: 'Toda la información de lotes, seguimientos y contabilidad fue eliminada.'
+    });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Error al reiniciar datos de la empresa:', err);
+    return res.status(500).json({ error: 'Error al eliminar la información de la empresa' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+// Eliminar un lote específico
+router.delete('/:id', verificarAcceso(['ADMIN']), async (req, res) => {
+  const { id } = req.params;
+  let client;
+  try {
+    client = await db.connect();
+    await client.query('BEGIN');
+    await client.query(
+      `DELETE FROM seguimientos WHERE lote_id = $1 AND empresa_id = $2`,
+      [id, req.usuario.empresa_id]
+    );
+    await client.query(
+      `DELETE FROM movimientos_contables WHERE lote_id = $1 AND empresa_id = $2`,
+      [id, req.usuario.empresa_id]
+    );
+    const delRes = await client.query(
+      `DELETE FROM lotes WHERE id = $1 AND empresa_id = $2 RETURNING id`,
+      [id, req.usuario.empresa_id]
+    );
+    await client.query('COMMIT');
+
+    if (delRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Lote no encontrado' });
+    }
+    return res.json({ ok: true, id });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Error eliminando lote:', err);
+    return res.status(500).json({ error: 'Error al eliminar el lote' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
 router.post('/', verificarAcceso(['ADMIN']), async (req, res) => {
   const {
     id,
@@ -136,7 +195,6 @@ router.post('/', verificarAcceso(['ADMIN']), async (req, res) => {
   }
 });
 
-// Registrar seguimiento: TECNICO solo SANIDAD (sin valor numérico); OPERARIO y ADMIN registro diario
 router.post('/seguimientos', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (req, res) => {
   const {
     id,
