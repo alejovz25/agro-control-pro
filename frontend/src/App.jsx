@@ -127,9 +127,23 @@ export default function App() {
   const [movimientos, setMovimientos] = useState([]);
   const [seguimientos, setSeguimientos] = useState([]);
 
+  const [precios, setPrecios] = useState(() => {
+    try {
+      const p = JSON.parse(leerSeguro('agro_precios_productos') || '{}');
+      return {
+        precio_leche: Number(p.precio_leche || 0),
+        precio_huevo: Number(p.precio_huevo || 0),
+        precio_carne_kg: Number(p.precio_carne_kg || 0)
+      };
+    } catch {
+      return { precio_leche: 0, precio_huevo: 0, precio_carne_kg: 0 };
+    }
+  });
+
   const rolUsuario = String(usuario?.rol || 'OPERARIO').toUpperCase();
   const esAdmin = rolUsuario === 'ADMIN';
   const esTecnico = rolUsuario === 'TECNICO';
+  const esOperario = rolUsuario === 'OPERARIO';
 
   const [nuevoLote, setNuevoLote] = useState({
     codigo: '',
@@ -163,9 +177,21 @@ export default function App() {
     }));
   }, [esTecnico, esAdmin]);
 
+  const [ventaProducto, setVentaProducto] = useState({
+    lote_id: '',
+    producto_tipo: 'LECHE',
+    cantidad_producto: '',
+    cantidad_animales: '1',
+    peso_final_kg: '',
+    descripcion: '',
+    fecha: new Date().toISOString().slice(0, 10)
+  });
+
   const [nuevoMov, setNuevoMov] = useState({
     lote_id: '',
     tipo: 'VENTA',
+    producto_tipo: '',
+    cantidad_producto: '',
     categoria: 'VENTA_ANIMAL',
     descripcion: '',
     cantidad_animales: '1',
@@ -218,9 +244,11 @@ export default function App() {
     const headers = { Authorization: `Bearer ${token}` };
 
     try {
-      const [resLotes, resSeg] = await Promise.all([
+      const [resLotes, resSeg, resPrecios, resMov] = await Promise.all([
         fetch(`${API_URL}/api/lotes`, { headers }),
-        fetch(`${API_URL}/api/lotes/seguimientos`, { headers })
+        fetch(`${API_URL}/api/lotes/seguimientos`, { headers }),
+        fetch(`${API_URL}/api/finanzas/precios`, { headers }),
+        fetch(`${API_URL}/api/finanzas/movimientos`, { headers })
       ]);
 
       if (resLotes.ok) {
@@ -252,31 +280,40 @@ export default function App() {
         }
       }
 
-      const rolActual = String(usuario?.rol || '').toUpperCase();
-      if (rolActual === 'ADMIN' || rolActual === 'TECNICO') {
-        const resMov = await fetch(`${API_URL}/api/finanzas/movimientos`, { headers });
-        if (resMov.ok) {
-          const dataMov = await resMov.json().catch(() => []);
-          if (Array.isArray(dataMov)) {
-            setMovimientos((prev) => {
-              const localesPendientes = prev.filter((p) => p.pendiente_sync);
-              const idsServidor = new Set(dataMov.map((d) => d.id));
-              const combinados = [
-                ...localesPendientes.filter((p) => !idsServidor.has(p.id)),
-                ...dataMov
-              ];
-              if (db.gastos) {
-                db.gastos.clear().then(() => db.gastos.bulkPut(combinados));
-              }
-              return combinados;
-            });
-          }
+      if (resPrecios.ok) {
+        const dataPrecios = await resPrecios.json().catch(() => null);
+        if (dataPrecios) {
+          const limpios = {
+            precio_leche: Number(dataPrecios.precio_leche || 0),
+            precio_huevo: Number(dataPrecios.precio_huevo || 0),
+            precio_carne_kg: Number(dataPrecios.precio_carne_kg || 0)
+          };
+          setPrecios(limpios);
+          guardarSeguro('agro_precios_productos', JSON.stringify(limpios));
+        }
+      }
+
+      if (resMov.ok) {
+        const dataMov = await resMov.json().catch(() => []);
+        if (Array.isArray(dataMov)) {
+          setMovimientos((prev) => {
+            const localesPendientes = prev.filter((p) => p.pendiente_sync);
+            const idsServidor = new Set(dataMov.map((d) => d.id));
+            const combinados = [
+              ...localesPendientes.filter((p) => !idsServidor.has(p.id)),
+              ...dataMov
+            ];
+            if (db.gastos) {
+              db.gastos.clear().then(() => db.gastos.bulkPut(combinados));
+            }
+            return combinados;
+          });
         }
       }
     } catch {
       setMensajeEstado('Sin conexión con el servidor; mostrando datos locales.');
     }
-  }, [token, usuario?.rol]);
+  }, [token]);
 
   useEffect(() => {
     if (!usuario) return;
@@ -306,6 +343,40 @@ export default function App() {
     setMensajeEstado(`Bienvenido, ${usuarioSeguro.nombre} (${usuarioSeguro.rol})`);
   };
 
+  const handleGuardarPrecios = async (e) => {
+    e.preventDefault();
+    if (!esAdmin) return;
+
+    const limpios = {
+      precio_leche: Math.max(0, Number(precios.precio_leche || 0)),
+      precio_huevo: Math.max(0, Number(precios.precio_huevo || 0)),
+      precio_carne_kg: Math.max(0, Number(precios.precio_carne_kg || 0))
+    };
+
+    setPrecios(limpios);
+    guardarSeguro('agro_precios_productos', JSON.stringify(limpios));
+
+    try {
+      if (online && token) {
+        const res = await fetch(`${API_URL}/api/finanzas/precios`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify(limpios)
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudieron guardar los precios');
+        }
+      }
+      setMensajeEstado('Precios de Leche, Huevos y Carne actualizados.');
+    } catch (err) {
+      setMensajeEstado(err.message);
+    }
+  };
+
   const handleCrearLote = async (e) => {
     e.preventDefault();
     if (!esAdmin) return;
@@ -324,6 +395,7 @@ export default function App() {
       cantidad_actual: cantIni,
       peso_inicial_animal_kg: pesoIniAnimal,
       peso_final_kg: 0,
+      carne_aprovechada_kg: 0,
       costo_compra_total: costoCompra,
       valor_venta_total: 0,
       fecha_inicio: fechaInicio,
@@ -596,6 +668,150 @@ export default function App() {
     }
   };
 
+  const obtenerPrecioUnitario = (prodTipo) => {
+    if (prodTipo === 'LECHE') return Number(precios.precio_leche || 0);
+    if (prodTipo === 'HUEVO') return Number(precios.precio_huevo || 0);
+    if (prodTipo === 'CARNE') return Number(precios.precio_carne_kg || 0);
+    return 0;
+  };
+
+  const handleVenderProducto = async (e) => {
+    e.preventDefault();
+    const targetLoteId = ventaProducto.lote_id || lotes[0]?.id || '';
+    if (!targetLoteId) {
+      setMensajeEstado('Selecciona un lote para registrar la venta.');
+      return;
+    }
+
+    const prodTipo = ventaProducto.producto_tipo;
+    const cantProd = Math.max(0, Number(ventaProducto.cantidad_producto || 0));
+    const precioUnit = obtenerPrecioUnitario(prodTipo);
+
+    if (cantProd <= 0) {
+      setMensajeEstado('Ingresa la cantidad vendida.');
+      return;
+    }
+    if (precioUnit <= 0) {
+      setMensajeEstado(
+        `El administrador no ha configurado el precio de ${prodTipo}. Pídele configurarlo.`
+      );
+      return;
+    }
+
+    const loteObj = lotes.find((l) => l.id === targetLoteId);
+    const montoCalculado = Number((cantProd * precioUnit).toFixed(2));
+    const cantAnimalesDesc =
+      prodTipo === 'CARNE' ? Math.max(1, Number(ventaProducto.cantidad_animales || 1)) : 0;
+    const pesoFinalLote =
+      prodTipo === 'CARNE'
+        ? Math.max(0, Number(ventaProducto.peso_final_kg || cantProd))
+        : Number(loteObj?.peso_final_kg || 0);
+
+    const descFinal =
+      ventaProducto.descripcion.trim() ||
+      `Venta de ${cantProd} ${
+        prodTipo === 'LECHE' ? 'L de leche' : prodTipo === 'HUEVO' ? 'huevos' : 'kg de carne'
+      }`;
+
+    const movId = uuidv4();
+    const movPayload = {
+      id: movId,
+      lote_id: targetLoteId,
+      lote_codigo: loteObj?.codigo || '',
+      lote_nombre: loteObj?.nombre || '',
+      tipo: 'VENTA',
+      categoria: `VENTA_${prodTipo}`,
+      producto_tipo: prodTipo,
+      cantidad_producto: cantProd,
+      precio_unitario: precioUnit,
+      descripcion: descFinal,
+      cantidad_animales: cantAnimalesDesc,
+      peso_final_kg: pesoFinalLote,
+      monto: montoCalculado,
+      fecha: ventaProducto.fecha,
+      pendiente_sync: !online
+    };
+
+    try {
+      if (online && token) {
+        const formData = new FormData();
+        formData.append('id', movId);
+        formData.append('lote_id', targetLoteId);
+        formData.append('tipo', 'VENTA');
+        formData.append('categoria', `VENTA_${prodTipo}`);
+        formData.append('producto_tipo', prodTipo);
+        formData.append('cantidad_producto', String(cantProd));
+        formData.append('descripcion', descFinal);
+        formData.append('cantidad_animales', String(cantAnimalesDesc));
+        formData.append('peso_final_kg', String(pesoFinalLote));
+        formData.append('monto', String(montoCalculado));
+        formData.append('fecha', ventaProducto.fecha);
+
+        const res = await fetch(`${API_URL}/api/finanzas/gastos`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo registrar la venta del producto');
+        }
+        await cargarDatosServidor();
+      } else {
+        setMovimientos((prev) => [movPayload, ...prev]);
+        if (db.gastos) await db.gastos.put(movPayload);
+
+        setLotes((prev) =>
+          prev.map((l) => {
+            if (l.id !== targetLoteId) return l;
+            const cantActual = Number(l.cantidad_actual ?? l.cantidad_inicial ?? 0);
+            return {
+              ...l,
+              cantidad_actual:
+                prodTipo === 'CARNE' ? Math.max(0, cantActual - cantAnimalesDesc) : cantActual,
+              valor_venta_total: Number(l.valor_venta_total || 0) + montoCalculado,
+              peso_final_kg: prodTipo === 'CARNE' ? pesoFinalLote : l.peso_final_kg,
+              carne_aprovechada_kg:
+                prodTipo === 'CARNE'
+                  ? Number(l.carne_aprovechada_kg || 0) + cantProd
+                  : Number(l.carne_aprovechada_kg || 0)
+            };
+          })
+        );
+
+        const segVenta = {
+          id: uuidv4(),
+          lote_id: targetLoteId,
+          lote_codigo: loteObj?.codigo || '',
+          lote_nombre: loteObj?.nombre || '',
+          autor_nombre: usuario?.nombre || usuario?.email || 'Operario',
+          tipo_registro: `VENTA_${prodTipo}`,
+          valor_principal: cantProd,
+          alimento_kg: 0,
+          ingresos_animales: prodTipo === 'CARNE' ? -cantAnimalesDesc : 0,
+          mortalidad: 0,
+          observaciones: `${descFinal} ($${montoCalculado.toLocaleString()})`,
+          fecha_registro: ventaProducto.fecha,
+          pendiente_sync: true
+        };
+        setSeguimientos((prev) => [segVenta, ...prev]);
+        if (db.seguimientos) await db.seguimientos.put(segVenta);
+      }
+
+      setVentaProducto((prev) => ({
+        ...prev,
+        cantidad_producto: '',
+        peso_final_kg: '',
+        descripcion: ''
+      }));
+      setMensajeEstado(
+        `Venta registrada por $${montoCalculado.toLocaleString()} (${cantProd} ${prodTipo}).`
+      );
+    } catch (err) {
+      setMensajeEstado(err.message);
+    }
+  };
+
   const handleRegistrarMovimiento = async (e) => {
     e.preventDefault();
     if (!esAdmin) return;
@@ -656,6 +872,8 @@ export default function App() {
       setNuevoMov({
         lote_id: '',
         tipo: 'VENTA',
+        producto_tipo: '',
+        cantidad_producto: '',
         categoria: 'VENTA_ANIMAL',
         descripcion: '',
         cantidad_animales: '1',
@@ -697,7 +915,7 @@ export default function App() {
         }
       }
 
-      if (esAdmin && pendientesMov.length > 0) {
+      if ((esAdmin || esOperario) && pendientesMov.length > 0) {
         const resMov = await fetch(`${API_URL}/api/finanzas/sync`, {
           method: 'POST',
           headers: {
@@ -746,6 +964,10 @@ export default function App() {
   const seguimientosLoteDetalle = loteDetalle
     ? seguimientos.filter((s) => s.lote_id === loteDetalle.id)
     : [];
+
+  const precioVentaActual = obtenerPrecioUnitario(ventaProducto.producto_tipo);
+  const totalVentaCalculado =
+    Number(ventaProducto.cantidad_producto || 0) * precioVentaActual;
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800">
@@ -843,7 +1065,7 @@ export default function App() {
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            {esTecnico ? 'Sanidad y Medicamentos' : 'Lotes y Control Diario'}
+            {esTecnico ? 'Sanidad y Medicamentos' : 'Lotes, Control y Ventas'}
           </button>
           <button
             type="button"
@@ -854,7 +1076,7 @@ export default function App() {
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            Reportes, Observaciones y Gráficas
+            Reportes, Comparación y Gráficas
           </button>
           {esAdmin && (
             <button
@@ -866,7 +1088,7 @@ export default function App() {
                   : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
-              Movimientos Financieros
+              Movimientos y Precios
             </button>
           )}
         </div>
@@ -901,10 +1123,12 @@ export default function App() {
             </p>
           </div>
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-            <p className="text-xs text-slate-500">Controles / Notas</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">{seguimientos.length}</p>
+            <p className="text-xs text-slate-500">Ingresos por Ventas</p>
+            <p className="text-2xl font-bold text-emerald-700 mt-1">
+              ${totalIngresosVentas.toLocaleString()}
+            </p>
           </div>
-          {esAdmin && (
+          {esAdmin ? (
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
               <p className="text-xs text-slate-500">Balance Financiero</p>
               <p
@@ -915,11 +1139,235 @@ export default function App() {
                 ${balanceNeto.toLocaleString()}
               </p>
             </div>
+          ) : (
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+              <p className="text-xs text-slate-500">Controles / Notas</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{seguimientos.length}</p>
+            </div>
           )}
         </section>
 
         {vistaActiva === 'operacion' && (
           <>
+            {esAdmin && (
+              <form
+                onSubmit={handleGuardarPrecios}
+                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-800">
+                    Precios de Venta Definidos por el Administrador (Leche, Huevos y Carne)
+                  </h2>
+                  <span className="text-xs text-slate-500">
+                    Aplican automáticamente cuando el operario vende productos
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Precio Leche ($ / Litro)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={precios.precio_leche}
+                      onChange={(e) => setPrecios({ ...precios, precio_leche: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Precio Huevo ($ / Unidad)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={precios.precio_huevo}
+                      onChange={(e) => setPrecios({ ...precios, precio_huevo: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Precio Carne ($ / Kg Aprovechado)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={precios.precio_carne_kg}
+                      onChange={(e) =>
+                        setPrecios({ ...precios, precio_carne_kg: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-4 py-2 rounded-lg text-sm"
+                >
+                  Guardar Precios de Venta
+                </button>
+              </form>
+            )}
+
+            {/* Venta de Leche, Huevos y Carne (Operario y Admin) */}
+            {!esTecnico && (
+              <form
+                onSubmit={handleVenderProducto}
+                className="bg-white rounded-2xl p-5 shadow-sm border border-emerald-200 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-emerald-900">
+                    Venta de Producto (Leche, Huevos y Carne)
+                  </h2>
+                  <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full">
+                    Precio unitario: ${precioVentaActual.toLocaleString()} &bull; Total: $
+                    {totalVentaCalculado.toLocaleString()}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Lote</label>
+                    <select
+                      value={ventaProducto.lote_id}
+                      onChange={(e) =>
+                        setVentaProducto({ ...ventaProducto, lote_id: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    >
+                      <option value="">Seleccionar lote...</option>
+                      {lotes.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.codigo} - {l.nombre} ({l.cantidad_actual ?? l.cantidad_inicial} und)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Producto a Vender
+                    </label>
+                    <select
+                      value={ventaProducto.producto_tipo}
+                      onChange={(e) =>
+                        setVentaProducto({
+                          ...ventaProducto,
+                          producto_tipo: e.target.value,
+                          peso_final_kg: ''
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    >
+                      <option value="LECHE">
+                        Leche (Litros) — ${Number(precios.precio_leche || 0).toLocaleString()}/L
+                      </option>
+                      <option value="HUEVO">
+                        Huevos (Unidades) — ${Number(precios.precio_huevo || 0).toLocaleString()}
+                        /und
+                      </option>
+                      <option value="CARNE">
+                        Carne (Kg provecho) — $
+                        {Number(precios.precio_carne_kg || 0).toLocaleString()}/kg
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      {ventaProducto.producto_tipo === 'CARNE'
+                        ? 'Carne de Provecho para Venta (Kg)'
+                        : ventaProducto.producto_tipo === 'LECHE'
+                          ? 'Cantidad Vendida (Litros)'
+                          : 'Cantidad Vendida (Huevos)'}
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.01"
+                      required
+                      value={ventaProducto.cantidad_producto}
+                      onChange={(e) =>
+                        setVentaProducto({ ...ventaProducto, cantidad_producto: e.target.value })
+                      }
+                      placeholder={
+                        ventaProducto.producto_tipo === 'CARNE'
+                          ? 'Kg de carne sacados de provecho'
+                          : 'Cantidad vendida'
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                {ventaProducto.producto_tipo === 'CARNE' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Animales Sacrificados a Descontar del Lote
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={ventaProducto.cantidad_animales}
+                        onChange={(e) =>
+                          setVentaProducto({ ...ventaProducto, cantidad_animales: e.target.value })
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Peso Final Registrado en el Lote (Kg)
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={ventaProducto.peso_final_kg}
+                        onChange={(e) =>
+                          setVentaProducto({ ...ventaProducto, peso_final_kg: e.target.value })
+                        }
+                        placeholder={
+                          ventaProducto.cantidad_producto
+                            ? `${ventaProducto.cantidad_producto} kg`
+                            : 'Peso final en kg'
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Detalle / Observación de la Venta
+                  </label>
+                  <input
+                    type="text"
+                    value={ventaProducto.descripcion}
+                    onChange={(e) =>
+                      setVentaProducto({ ...ventaProducto, descripcion: e.target.value })
+                    }
+                    placeholder="Ej. Venta de carne en canal / entrega de leche del día"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
+                >
+                  Registrar Venta por ${totalVentaCalculado.toLocaleString()}
+                </button>
+              </form>
+            )}
+
             <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <form
                 onSubmit={(e) => handleRegistrarSeguimiento(e, null)}
@@ -928,7 +1376,7 @@ export default function App() {
                 <h2 className="text-base font-bold text-slate-800">
                   {esTecnico
                     ? 'Registro de Sanidad y Aplicación de Medicamento'
-                    : 'Registro Diario de Campo'}
+                    : 'Registro Diario de Campo (Producción / Ingresos)'}
                 </h2>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -958,7 +1406,7 @@ export default function App() {
                         onChange={(e) => setNuevoSeg({ ...nuevoSeg, tipo_registro: e.target.value })}
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       >
-                        <option value="PESO_KG">Peso Promedio / Control (Kg)</option>
+                        <option value="PESO_KG">Peso / Carne Producida (Kg)</option>
                         <option value="LECHE_LITROS">Leche (Litros)</option>
                         <option value="HUEVOS">Producción de Huevos</option>
                         {esAdmin && <option value="SANIDAD">Sanidad / Medicamento</option>}
@@ -1172,7 +1620,7 @@ export default function App() {
                   <p className="text-sm text-slate-600">
                     {esTecnico
                       ? 'Como Técnico Veterinario puedes registrar la sanidad y aplicación de medicamentos por lote y consultar reportes y gráficas.'
-                      : 'Como Operario puedes realizar el registro diario de campo (producción/peso, alimento, ingresos, mortalidad y observaciones).'}
+                      : 'Como Operario puedes registrar el control diario, vender leche, huevos o carne según los precios fijados por el administrador y revisar la comparación con lo producido.'}
                   </p>
                 </div>
               )}
@@ -1202,10 +1650,9 @@ export default function App() {
                       <tr>
                         <th className="py-2 pr-4">Código</th>
                         <th className="py-2 pr-4">Nombre</th>
-                        <th className="py-2 pr-4">Especie</th>
                         <th className="py-2 pr-4">Animales</th>
-                        <th className="py-2 pr-4">Peso Ini/Animal / Final</th>
-                        <th className="py-2 pr-4">Compra / Venta</th>
+                        <th className="py-2 pr-4">Peso Final / Carne Provecho</th>
+                        <th className="py-2 pr-4">Ingresos / Compra</th>
                         <th className="py-2">Acción</th>
                       </tr>
                     </thead>
@@ -1220,18 +1667,19 @@ export default function App() {
                             {lote.codigo}
                           </td>
                           <td className="py-2.5 pr-4">{lote.nombre}</td>
-                          <td className="py-2.5 pr-4">{lote.especie}</td>
                           <td className="py-2.5 pr-4 font-medium">
                             {lote.cantidad_actual ?? lote.cantidad_inicial} /{' '}
                             {lote.cantidad_inicial}
                           </td>
                           <td className="py-2.5 pr-4">
-                            {Number(lote.peso_inicial_animal_kg || 0)} kg /{' '}
-                            {Number(lote.peso_final_kg || 0)} kg
+                            {Number(lote.peso_final_kg || 0)} kg /{' '}
+                            <strong>{Number(lote.carne_aprovechada_kg || 0)} kg</strong>
                           </td>
                           <td className="py-2.5 pr-4">
-                            ${Number(lote.costo_compra_total || 0).toLocaleString()} / $
-                            {Number(lote.valor_venta_total || 0).toLocaleString()}
+                            <span className="text-emerald-700 font-semibold">
+                              ${Number(lote.valor_venta_total || 0).toLocaleString()}
+                            </span>{' '}
+                            / ${Number(lote.costo_compra_total || 0).toLocaleString()}
                           </td>
                           <td className="py-2.5 space-x-1.5">
                             <button
@@ -1272,7 +1720,7 @@ export default function App() {
             <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-slate-800">
-                  Reporte por Lotes (Población, Peso Inicial/Final y Rentabilidad)
+                  Reporte por Lotes: Comparación vs. Producción/Ingresos Diarios y Carne de Provecho
                 </h2>
                 {esAdmin && (
                   <button
@@ -1295,13 +1743,44 @@ export default function App() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {lotes.map((l) => {
                   const segs = seguimientos.filter((s) => s.lote_id === l.id);
+                  const movsLote = movimientos.filter(
+                    (m) => m.lote_id === l.id && String(m.tipo || '').toUpperCase() === 'VENTA'
+                  );
+
                   const mortTotal = segs.reduce((a, s) => a + Number(s.mortalidad || 0), 0);
                   const ingTotal = segs.reduce((a, s) => a + Number(s.ingresos_animales || 0), 0);
                   const alimTotal = segs.reduce((a, s) => a + Number(s.alimento_kg || 0), 0);
-                  const pesoIniAnimal = Number(l.peso_inicial_animal_kg || 0);
-                  const pesoFin = Number(l.peso_final_kg || 0);
-                  const margen =
-                    Number(l.valor_venta_total || 0) - Number(l.costo_compra_total || 0);
+
+                  const lecheProducida = segs
+                    .filter((s) => s.tipo_registro === 'LECHE_LITROS')
+                    .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
+                  const huevosProducidos = segs
+                    .filter((s) => s.tipo_registro === 'HUEVOS')
+                    .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
+                  const pesoReportadoDiario = segs
+                    .filter((s) => s.tipo_registro === 'PESO_KG')
+                    .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
+
+                  const lecheVendida = movsLote
+                    .filter((m) => m.producto_tipo === 'LECHE')
+                    .reduce((a, m) => a + Number(m.cantidad_producto || 0), 0);
+                  const huevosVendidos = movsLote
+                    .filter((m) => m.producto_tipo === 'HUEVO')
+                    .reduce((a, m) => a + Number(m.cantidad_producto || 0), 0);
+                  const carneVendidaKg = movsLote
+                    .filter((m) => m.producto_tipo === 'CARNE')
+                    .reduce((a, m) => a + Number(m.cantidad_producto || 0), 0);
+
+                  const carneAprovechadaTotal = Math.max(
+                    Number(l.carne_aprovechada_kg || 0),
+                    carneVendidaKg
+                  );
+                  const pesoFinalLote = Number(l.peso_final_kg || 0);
+
+                  const excedeLeche = lecheVendida > lecheProducida;
+                  const excedeHuevos = huevosVendidos > huevosProducidos;
+                  const excedeCarne =
+                    pesoReportadoDiario > 0 && carneVendidaKg > pesoReportadoDiario;
 
                   return (
                     <div
@@ -1331,20 +1810,64 @@ export default function App() {
                           )}
                         </div>
                       </div>
+
                       <p className="text-xs text-slate-600">
                         Animales actuales: <strong>{l.cantidad_actual ?? l.cantidad_inicial}</strong>{' '}
                         (+{ingTotal} ingresos / -{mortTotal} mortalidad) &bull; Alimento:{' '}
                         <strong>{alimTotal} kg</strong>
                       </p>
+
                       <p className="text-xs text-slate-600">
-                        Peso inicial/animal: <strong>{pesoIniAnimal} kg</strong> &bull; Peso final:{' '}
-                        <strong>{pesoFin} kg</strong>
+                        Peso final lote: <strong>{pesoFinalLote} kg</strong> &bull; Carne sacada de
+                        provecho (venta): <strong>{carneAprovechadaTotal} kg</strong>{' '}
+                        {excedeCarne ? (
+                          <span className="text-red-600 font-semibold">
+                            (Supera {pesoReportadoDiario} kg reportados en diario)
+                          </span>
+                        ) : (
+                          <span className="text-emerald-700 font-semibold">
+                            (Coincide con reporte)
+                          </span>
+                        )}
                       </p>
+
                       <p className="text-xs text-slate-600">
-                        Compra: <strong>${Number(l.costo_compra_total || 0).toLocaleString()}</strong>{' '}
-                        &bull; Venta:{' '}
-                        <strong>${Number(l.valor_venta_total || 0).toLocaleString()}</strong> &bull;
-                        Margen: <strong>${margen.toLocaleString()}</strong>
+                        Leche: <strong>{lecheVendida} L</strong> vendidos vs{' '}
+                        <strong>{lecheProducida} L</strong> producidos &bull;{' '}
+                        <span
+                          className={
+                            excedeLeche ? 'text-red-600 font-semibold' : 'text-emerald-700 font-semibold'
+                          }
+                        >
+                          {excedeLeche
+                            ? `Excede por ${lecheVendida - lecheProducida} L`
+                            : `Disponible: ${Math.max(0, lecheProducida - lecheVendida)} L`}
+                        </span>
+                      </p>
+
+                      <p className="text-xs text-slate-600">
+                        Huevos: <strong>{huevosVendidos} und</strong> vendidos vs{' '}
+                        <strong>{huevosProducidos} und</strong> producidos &bull;{' '}
+                        <span
+                          className={
+                            excedeHuevos
+                              ? 'text-red-600 font-semibold'
+                              : 'text-emerald-700 font-semibold'
+                          }
+                        >
+                          {excedeHuevos
+                            ? `Excede por ${huevosVendidos - huevosProducidos} und`
+                            : `Disponible: ${Math.max(0, huevosProducidos - huevosVendidos)} und`}
+                        </span>
+                      </p>
+
+                      <p className="text-xs text-slate-600">
+                        Ingresos por ventas lote:{' '}
+                        <strong className="text-emerald-700">
+                          ${Number(l.valor_venta_total || 0).toLocaleString()}
+                        </strong>{' '}
+                        &bull; Compra:{' '}
+                        <strong>${Number(l.costo_compra_total || 0).toLocaleString()}</strong>
                       </p>
                     </div>
                   );
@@ -1354,7 +1877,7 @@ export default function App() {
 
             <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h2 className="text-base font-bold text-slate-800">
-                Anotaciones, Sanidad y Observaciones del Equipo
+                Anotaciones, Sanidad, Ventas y Observaciones del Equipo
               </h2>
               {seguimientos.length === 0 ? (
                 <p className="text-sm text-slate-500">No hay observaciones registradas.</p>
@@ -1372,8 +1895,7 @@ export default function App() {
                           {s.tipo_registro !== 'SANIDAD' && (
                             <>
                               : <strong>{s.valor_principal}</strong> &bull; Alimento:{' '}
-                              <strong>{s.alimento_kg} kg</strong> &bull; +{s.ingresos_animales || 0}{' '}
-                              / -{s.mortalidad || 0}
+                              <strong>{s.alimento_kg} kg</strong>
                             </>
                           )}{' '}
                           &bull; Por: {s.autor_nombre || 'Equipo'}
@@ -1415,7 +1937,7 @@ export default function App() {
                   }}
                   className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 >
-                  <option value="VENTA">VENTA (Descuenta animales del lote)</option>
+                  <option value="VENTA">VENTA (Suma a ingresos)</option>
                   <option value="COMPRA">COMPRA</option>
                   <option value="GASTO">GASTO</option>
                 </select>
@@ -1507,7 +2029,7 @@ export default function App() {
                 </h2>
                 <div className="text-xs space-x-3">
                   <span className="text-emerald-700 font-semibold">
-                    Ventas: ${totalIngresosVentas.toLocaleString()}
+                    Ingresos/Ventas: ${totalIngresosVentas.toLocaleString()}
                   </span>
                   <span className="text-red-600 font-semibold">
                     Compras/Gastos: ${totalEgresos.toLocaleString()}
@@ -1523,9 +2045,9 @@ export default function App() {
                     <thead className="border-b text-xs uppercase text-slate-500">
                       <tr>
                         <th className="py-2 pr-4">Fecha</th>
-                        <th className="py-2 pr-4">Tipo</th>
+                        <th className="py-2 pr-4">Tipo / Producto</th>
                         <th className="py-2 pr-4">Descripción</th>
-                        <th className="py-2 pr-4">Lote / Und</th>
+                        <th className="py-2 pr-4">Cantidad / Lote</th>
                         <th className="py-2 pr-4">Peso Final</th>
                         <th className="py-2 pr-4">Monto</th>
                         <th className="py-2">Acción</th>
@@ -1537,13 +2059,18 @@ export default function App() {
                         return (
                           <tr key={m.id}>
                             <td className="py-2.5 pr-4">{m.fecha}</td>
-                            <td className="py-2.5 pr-4 font-semibold">{m.tipo || 'GASTO'}</td>
+                            <td className="py-2.5 pr-4 font-semibold">
+                              {m.tipo || 'GASTO'}
+                              {m.producto_tipo ? ` (${m.producto_tipo})` : ''}
+                            </td>
                             <td className="py-2.5 pr-4">{m.descripcion}</td>
                             <td className="py-2.5 pr-4">
-                              {m.lote_codigo || '-'}
-                              {Number(m.cantidad_animales || 0) > 0
-                                ? ` (${m.cantidad_animales} und)`
-                                : ''}
+                              {Number(m.cantidad_producto || 0) > 0
+                                ? `${m.cantidad_producto} und/kg`
+                                : Number(m.cantidad_animales || 0) > 0
+                                  ? `${m.cantidad_animales} anim`
+                                  : '-'}
+                              {m.lote_codigo ? ` • ${m.lote_codigo}` : ''}
                             </td>
                             <td className="py-2.5 pr-4">
                               {Number(m.peso_final_kg || 0) > 0 ? `${m.peso_final_kg} kg` : '-'}
@@ -1587,9 +2114,9 @@ export default function App() {
                 <p className="text-xs text-slate-500">
                   {loteDetalle.especie} &bull; Animales actuales:{' '}
                   <strong>{loteDetalle.cantidad_actual ?? loteDetalle.cantidad_inicial}</strong>{' '}
-                  &bull; Peso inicial/animal:{' '}
-                  <strong>{Number(loteDetalle.peso_inicial_animal_kg || 0)} kg</strong> &bull; Peso
-                  final: <strong>{Number(loteDetalle.peso_final_kg || 0)} kg</strong>
+                  &bull; Peso final: <strong>{Number(loteDetalle.peso_final_kg || 0)} kg</strong>{' '}
+                  &bull; Carne provecho:{' '}
+                  <strong>{Number(loteDetalle.carne_aprovechada_kg || 0)} kg</strong>
                 </p>
               </div>
               <button
@@ -1719,8 +2246,8 @@ export default function App() {
                           'SANIDAD / MEDICAMENTO'
                         ) : (
                           <>
-                            {s.tipo_registro}: {s.valor_principal} &bull; +{s.ingresos_animales || 0}{' '}
-                            / -{s.mortalidad || 0} &bull; Alim: {s.alimento_kg || 0} kg
+                            {s.tipo_registro}: {s.valor_principal} &bull; Alim: {s.alimento_kg || 0}{' '}
+                            kg
                           </>
                         )}
                       </p>
