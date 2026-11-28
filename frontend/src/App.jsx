@@ -392,6 +392,92 @@ export default function App() {
     }
   };
 
+  const handleEliminarLote = async (loteId) => {
+    if (!esAdmin) return;
+    if (!window.confirm('¿Eliminar este lote y sus registros asociados?')) return;
+
+    try {
+      if (online && token) {
+        const res = await fetch(`${API_URL}/api/lotes/${loteId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo eliminar el lote');
+        }
+      }
+      setLotes((prev) => prev.filter((l) => l.id !== loteId));
+      setSeguimientos((prev) => prev.filter((s) => s.lote_id !== loteId));
+      if (db.lotes) await db.lotes.delete(loteId).catch(() => {});
+      if (loteSeleccionadoId === loteId) setLoteSeleccionadoId(null);
+      setMensajeEstado('Lote eliminado.');
+    } catch (err) {
+      setMensajeEstado(err.message);
+    }
+  };
+
+  const handleEliminarMovimiento = async (movId) => {
+    if (!esAdmin) return;
+    if (!window.confirm('¿Eliminar este movimiento contable?')) return;
+
+    try {
+      if (online && token) {
+        const res = await fetch(`${API_URL}/api/finanzas/movimientos/${movId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo eliminar el movimiento');
+        }
+      }
+      setMovimientos((prev) => prev.filter((m) => m.id !== movId));
+      if (db.gastos) await db.gastos.delete(movId).catch(() => {});
+      setMensajeEstado('Movimiento contable eliminado.');
+    } catch (err) {
+      setMensajeEstado(err.message);
+    }
+  };
+
+  const handleResetearDatosEmpresa = async () => {
+    if (!esAdmin) return;
+    if (
+      !window.confirm(
+        '¿Eliminar TODA la información de lotes, seguimientos y contabilidad? Las cuentas de los trabajadores y administradores se conservarán.'
+      )
+    ) {
+      return;
+    }
+
+    try {
+      if (online && token) {
+        const res = await fetch(`${API_URL}/api/lotes/reset-datos`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo borrar toda la información');
+        }
+      }
+
+      setLotes([]);
+      setMovimientos([]);
+      setSeguimientos([]);
+      setLoteSeleccionadoId(null);
+      if (db.lotes) await db.lotes.clear().catch(() => {});
+      if (db.gastos) await db.gastos.clear().catch(() => {});
+      if (db.seguimientos) await db.seguimientos.clear().catch(() => {});
+
+      setMensajeEstado(
+        'Toda la información de lotes y contabilidad fue eliminada; las cuentas de trabajadores se mantienen intactas.'
+      );
+    } catch (err) {
+      setMensajeEstado(err.message);
+    }
+  };
+
   const handleRegistrarSeguimiento = async (e, loteForzadoId = null) => {
     e.preventDefault();
     const targetLoteId = loteForzadoId || nuevoSeg.lote_id || lotes[0]?.id || '';
@@ -724,6 +810,14 @@ export default function App() {
                 >
                   Descargar Excel
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetearDatosEmpresa}
+                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                >
+                  Borrar Todo (excepto cuentas)
+                </button>
               </>
             )}
 
@@ -827,7 +921,6 @@ export default function App() {
         {vistaActiva === 'operacion' && (
           <>
             <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Formulario de Registro: SANIDAD sin valor numérico */}
               <form
                 onSubmit={(e) => handleRegistrarSeguimiento(e, null)}
                 className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
@@ -1140,7 +1233,7 @@ export default function App() {
                             ${Number(lote.costo_compra_total || 0).toLocaleString()} / $
                             {Number(lote.valor_venta_total || 0).toLocaleString()}
                           </td>
-                          <td className="py-2.5">
+                          <td className="py-2.5 space-x-1.5">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1149,8 +1242,20 @@ export default function App() {
                               }}
                               className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
                             >
-                              Abrir Lote
+                              Abrir
                             </button>
+                            {esAdmin && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleEliminarLote(lote.id);
+                                }}
+                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                              >
+                                Eliminar
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -1203,17 +1308,28 @@ export default function App() {
                       key={l.id}
                       className="border border-slate-200 rounded-xl p-4 space-y-2 bg-slate-50/50"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <h3 className="font-bold text-slate-900">
                           {l.codigo} — {l.nombre}
                         </h3>
-                        <button
-                          type="button"
-                          onClick={() => setLoteSeleccionadoId(l.id)}
-                          className="text-xs font-semibold text-emerald-700 hover:underline"
-                        >
-                          Ver gráfica y registro
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setLoteSeleccionadoId(l.id)}
+                            className="text-xs font-semibold text-emerald-700 hover:underline"
+                          >
+                            Ver gráfica
+                          </button>
+                          {esAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleEliminarLote(l.id)}
+                              className="text-xs font-semibold text-red-600 hover:underline"
+                            >
+                              Eliminar
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="text-xs text-slate-600">
                         Animales actuales: <strong>{l.cantidad_actual ?? l.cantidad_inicial}</strong>{' '}
@@ -1411,7 +1527,8 @@ export default function App() {
                         <th className="py-2 pr-4">Descripción</th>
                         <th className="py-2 pr-4">Lote / Und</th>
                         <th className="py-2 pr-4">Peso Final</th>
-                        <th className="py-2">Monto</th>
+                        <th className="py-2 pr-4">Monto</th>
+                        <th className="py-2">Acción</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y">
@@ -1432,11 +1549,20 @@ export default function App() {
                               {Number(m.peso_final_kg || 0) > 0 ? `${m.peso_final_kg} kg` : '-'}
                             </td>
                             <td
-                              className={`py-2.5 font-semibold ${
+                              className={`py-2.5 pr-4 font-semibold ${
                                 esVenta ? 'text-emerald-700' : 'text-red-600'
                               }`}
                             >
                               {esVenta ? '+' : '-'}${Number(m.monto || 0).toLocaleString()}
+                            </td>
+                            <td className="py-2.5">
+                              <button
+                                type="button"
+                                onClick={() => handleEliminarMovimiento(m.id)}
+                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                              >
+                                Eliminar
+                              </button>
                             </td>
                           </tr>
                         );
