@@ -50,6 +50,38 @@ router.get('/gastos', verificarAcceso(['ADMIN', 'TECNICO']), async (req, res) =>
   }
 });
 
+router.delete('/movimientos/:id', verificarAcceso(['ADMIN']), async (req, res) => {
+  try {
+    const delRes = await db.query(
+      `DELETE FROM movimientos_contables WHERE id = $1 AND empresa_id = $2 RETURNING id`,
+      [req.params.id, req.usuario.empresa_id]
+    );
+    if (delRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Movimiento contable no encontrado' });
+    }
+    return res.json({ ok: true, id: req.params.id });
+  } catch (err) {
+    console.error('Error eliminando movimiento:', err);
+    return res.status(500).json({ error: 'Error al eliminar movimiento contable' });
+  }
+});
+
+router.delete('/gastos/:id', verificarAcceso(['ADMIN']), async (req, res) => {
+  try {
+    const delRes = await db.query(
+      `DELETE FROM movimientos_contables WHERE id = $1 AND empresa_id = $2 RETURNING id`,
+      [req.params.id, req.usuario.empresa_id]
+    );
+    if (delRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Movimiento contable no encontrado' });
+    }
+    return res.json({ ok: true, id: req.params.id });
+  } catch (err) {
+    console.error('Error eliminando movimiento:', err);
+    return res.status(500).json({ error: 'Error al eliminar movimiento contable' });
+  }
+});
+
 router.post('/gastos', verificarAcceso(['ADMIN']), upload.single('factura'), async (req, res) => {
   const {
     id,
