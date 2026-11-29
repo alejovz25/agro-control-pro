@@ -19,7 +19,34 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
+let esquemaVerificado = false;
+
+async function asegurarEsquemaFinanzas(clientOrPool) {
+  if (esquemaVerificado) return;
+  await clientOrPool.query(`
+    CREATE TABLE IF NOT EXISTS precios_productos (
+      empresa_id UUID PRIMARY KEY REFERENCES empresas(id) ON DELETE CASCADE,
+      precio_leche NUMERIC(14,2) NOT NULL DEFAULT 0,
+      precio_huevo NUMERIC(14,2) NOT NULL DEFAULT 0,
+      precio_carne_kg NUMERIC(14,2) NOT NULL DEFAULT 0,
+      actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await clientOrPool.query(`
+    ALTER TABLE lotes
+      ADD COLUMN IF NOT EXISTS carne_aprovechada_kg NUMERIC(14,2) NOT NULL DEFAULT 0;
+  `);
+  await clientOrPool.query(`
+    ALTER TABLE movimientos_contables
+      ADD COLUMN IF NOT EXISTS producto_tipo VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS cantidad_producto NUMERIC(14,2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS precio_unitario NUMERIC(14,2) NOT NULL DEFAULT 0;
+  `);
+  esquemaVerificado = true;
+}
+
 async function obtenerPreciosEmpresa(clientOrPool, empresaId) {
+  await asegurarEsquemaFinanzas(clientOrPool);
   const { rows } = await clientOrPool.query(
     `SELECT empresa_id, precio_leche, precio_huevo, precio_carne_kg
      FROM precios_productos
@@ -70,6 +97,7 @@ router.put('/precios', verificarAcceso(['ADMIN']), async (req, res) => {
   const precioCarneKg = Math.max(0, Number(req.body.precio_carne_kg || 0));
 
   try {
+    await asegurarEsquemaFinanzas(db);
     const { rows } = await db.query(
       `INSERT INTO precios_productos (empresa_id, precio_leche, precio_huevo, precio_carne_kg, actualizado_en)
        VALUES ($1, $2, $3, $4, NOW())
