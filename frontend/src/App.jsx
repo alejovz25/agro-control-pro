@@ -682,11 +682,69 @@ export default function App() {
     return 0;
   };
 
+  // Calcula cuánto producto hay disponible en el lote seleccionado
+  const calcularDisponibleLote = useCallback(
+    (loteId, prodTipo) => {
+      const loteObj = lotes.find((l) => l.id === loteId);
+      if (!loteObj) return { disponible: 0, producido: 0, vendido: 0, animalesActuales: 0 };
+
+      const segs = seguimientos.filter((s) => s.lote_id === loteId);
+      const ventasProd = movimientos.filter(
+        (m) =>
+          m.lote_id === loteId &&
+          String(m.tipo || '').toUpperCase() === 'VENTA' &&
+          m.producto_tipo === prodTipo
+      );
+
+      const vendido = ventasProd.reduce((a, m) => a + Number(m.cantidad_producto || 0), 0);
+      const animalesActuales = Number(loteObj.cantidad_actual ?? loteObj.cantidad_inicial ?? 0);
+
+      if (prodTipo === 'LECHE') {
+        const producido = segs
+          .filter((s) => s.tipo_registro === 'LECHE_LITROS')
+          .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
+        return {
+          disponible: Math.max(0, producido - vendido),
+          producido,
+          vendido,
+          animalesActuales
+        };
+      }
+
+      if (prodTipo === 'HUEVO') {
+        const producido = segs
+          .filter((s) => s.tipo_registro === 'HUEVOS')
+          .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
+        return {
+          disponible: Math.max(0, producido - vendido),
+          producido,
+          vendido,
+          animalesActuales
+        };
+      }
+
+      // CARNE: compara contra peso reportado en diario / peso final del lote
+      const pesoDiario = segs
+        .filter((s) => s.tipo_registro === 'PESO_KG')
+        .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
+      const basePeso = Math.max(pesoDiario, Number(loteObj.peso_final_kg || 0));
+      return {
+        disponible: Math.max(0, basePeso - vendido),
+        producido: basePeso,
+        vendido,
+        animalesActuales
+      };
+    },
+    [lotes, seguimientos, movimientos]
+  );
+
   const handleVenderProducto = async (e) => {
     e.preventDefault();
     const targetLoteId = ventaProducto.lote_id || lotes[0]?.id || '';
     if (!targetLoteId) {
-      setMensajeEstado('Selecciona un lote para registrar la venta.');
+      const msg = 'Selecciona un lote para registrar la venta.';
+      window.alert(msg);
+      setMensajeEstado(msg);
       return;
     }
 
@@ -695,20 +753,50 @@ export default function App() {
     const precioUnit = obtenerPrecioUnitario(prodTipo);
 
     if (cantProd <= 0) {
-      setMensajeEstado('Ingresa la cantidad vendida.');
+      const msg = 'Ingresa la cantidad vendida.';
+      window.alert(msg);
+      setMensajeEstado(msg);
       return;
     }
     if (precioUnit <= 0) {
-      setMensajeEstado(
-        `El administrador no ha configurado el precio de ${prodTipo}. Pídele configurarlo.`
-      );
+      const msg = `El administrador no ha configurado el precio de ${prodTipo}. Pídele configurarlo.`;
+      window.alert(msg);
+      setMensajeEstado(msg);
       return;
     }
 
     const loteObj = lotes.find((l) => l.id === targetLoteId);
-    const montoCalculado = Number((cantProd * precioUnit).toFixed(2));
     const cantAnimalesDesc =
       prodTipo === 'CARNE' ? Math.max(1, Number(ventaProducto.cantidad_animales || 1)) : 0;
+
+    const infoDisp = calcularDisponibleLote(targetLoteId, prodTipo);
+    const excedeCantidad = cantProd > infoDisp.disponible;
+    const excedeAnimales = prodTipo === 'CARNE' && cantAnimalesDesc > infoDisp.animalesActuales;
+
+    if (excedeCantidad || excedeAnimales) {
+      const unidadTxt = prodTipo === 'LECHE' ? 'L' : prodTipo === 'HUEVO' ? 'und' : 'kg';
+      const detalles = [];
+      if (excedeCantidad) {
+        detalles.push(
+          `Estás intentando vender ${cantProd} ${unidadTxt}, pero el disponible en el lote ${loteObj?.codigo || ''} es ${infoDisp.disponible} ${unidadTxt}.`
+        );
+      }
+      if (excedeAnimales) {
+        detalles.push(
+          `Estás descontando ${cantAnimalesDesc} animal(es), pero el lote solo tiene ${infoDisp.animalesActuales} disponible(s).`
+        );
+      }
+
+      const alertaTexto = `⚠️ ALERTA DE EXISTENCIA EN LOTE:\n${detalles.join('\n')}\n\n¿Deseas continuar de todos modos? (Cancelar para corregir)`;
+      setMensajeEstado(`Alerta: la cantidad a vender excede lo disponible en el lote.`);
+
+      const continuar = window.confirm(alertaTexto);
+      if (!continuar) {
+        return;
+      }
+    }
+
+    const montoCalculado = Number((cantProd * precioUnit).toFixed(2));
     const pesoFinalLote =
       prodTipo === 'CARNE'
         ? Math.max(0, Number(ventaProducto.peso_final_kg || cantProd))
@@ -829,6 +917,16 @@ export default function App() {
     const pesoFinal = Number(nuevoMov.peso_final_kg || 0);
     const tipoNorm = String(nuevoMov.tipo || 'GASTO').toUpperCase();
     const movId = uuidv4();
+
+    if (tipoNorm === 'VENTA' && loteObj && cantAnimales > 0) {
+      const actuales = Number(loteObj.cantidad_actual ?? loteObj.cantidad_inicial ?? 0);
+      if (cantAnimales > actuales) {
+        const ok = window.confirm(
+          `⚠️ ALERTA:\nVas a descontar ${cantAnimales} animal(es) del lote ${loteObj.codigo}, pero solo tiene ${actuales} disponible(s).\n¿Deseas continuar?`
+        );
+        if (!ok) return;
+      }
+    }
 
     try {
       if (online && token) {
@@ -973,8 +1071,15 @@ export default function App() {
     : [];
 
   const precioVentaActual = obtenerPrecioUnitario(ventaProducto.producto_tipo);
-  const totalVentaCalculado =
-    Number(ventaProducto.cantidad_producto || 0) * precioVentaActual;
+  const cantidadVentaNum = Number(ventaProducto.cantidad_producto || 0);
+  const totalVentaCalculado = cantidadVentaNum * precioVentaActual;
+
+  const loteVentaIdActivo = ventaProducto.lote_id || lotes[0]?.id || '';
+  const dispVentaActual = loteVentaIdActivo
+    ? calcularDisponibleLote(loteVentaIdActivo, ventaProducto.producto_tipo)
+    : { disponible: 0, producido: 0, vendido: 0, animalesActuales: 0 };
+  const alertaExcesoEnVivo =
+    loteVentaIdActivo && cantidadVentaNum > 0 && cantidadVentaNum > dispVentaActual.disponible;
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800">
@@ -1235,6 +1340,28 @@ export default function App() {
                     {totalVentaCalculado.toLocaleString()}
                   </span>
                 </div>
+
+                {loteVentaIdActivo && (
+                  <p className="text-xs text-slate-600">
+                    Disponible estimado en el lote para {ventaProducto.producto_tipo}:{' '}
+                    <strong>{dispVentaActual.disponible}</strong>{' '}
+                    {ventaProducto.producto_tipo === 'LECHE'
+                      ? 'L'
+                      : ventaProducto.producto_tipo === 'HUEVO'
+                        ? 'und'
+                        : 'kg'}{' '}
+                    (Producido/Base: {dispVentaActual.producido} &bull; Vendido:{' '}
+                    {dispVentaActual.vendido})
+                  </p>
+                )}
+
+                {alertaExcesoEnVivo && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-semibold">
+                    ⚠️ Alerta: la cantidad a vender ({cantidadVentaNum}) excede lo disponible en el
+                    lote ({dispVentaActual.disponible}). Al intentar guardar se mostrará la alerta de
+                    confirmación.
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
