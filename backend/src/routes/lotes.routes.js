@@ -104,6 +104,7 @@ router.post('/', verificarAcceso(['ADMIN']), async (req, res) => {
     cantidad_actual,
     peso_inicial_animal_kg = 0,
     peso_final_kg = 0,
+    carne_aprovechada_kg = 0,
     costo_compra_total = 0,
     valor_venta_total = 0,
     fecha_inicio,
@@ -120,6 +121,7 @@ router.post('/', verificarAcceso(['ADMIN']), async (req, res) => {
     cantidad_actual !== undefined ? Math.max(0, Number(cantidad_actual)) : cantIni;
   const pesoIniAnimal = Number(peso_inicial_animal_kg || 0);
   const pesoFin = Number(peso_final_kg || 0);
+  const carneAprov = Number(carne_aprovechada_kg || 0);
   const costoCompra = Number(costo_compra_total || 0);
   const valorVenta = Number(valor_venta_total || 0);
 
@@ -131,10 +133,10 @@ router.post('/', verificarAcceso(['ADMIN']), async (req, res) => {
     const { rows } = await client.query(
       `INSERT INTO lotes (
         id, empresa_id, codigo, nombre, especie, cantidad_inicial, cantidad_actual,
-        peso_inicial_animal_kg, peso_final_kg, costo_compra_total, valor_venta_total,
-        fecha_inicio, estado
+        peso_inicial_animal_kg, peso_final_kg, carne_aprovechada_kg, costo_compra_total,
+        valor_venta_total, fecha_inicio, estado
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
       ON CONFLICT (id) DO UPDATE SET
         codigo = EXCLUDED.codigo,
         nombre = EXCLUDED.nombre,
@@ -142,6 +144,7 @@ router.post('/', verificarAcceso(['ADMIN']), async (req, res) => {
         cantidad_actual = EXCLUDED.cantidad_actual,
         peso_inicial_animal_kg = EXCLUDED.peso_inicial_animal_kg,
         peso_final_kg = EXCLUDED.peso_final_kg,
+        carne_aprovechada_kg = EXCLUDED.carne_aprovechada_kg,
         costo_compra_total = EXCLUDED.costo_compra_total,
         valor_venta_total = EXCLUDED.valor_venta_total,
         estado = EXCLUDED.estado
@@ -156,6 +159,7 @@ router.post('/', verificarAcceso(['ADMIN']), async (req, res) => {
         cantAct,
         pesoIniAnimal,
         pesoFin,
+        carneAprov,
         costoCompra,
         valorVenta,
         fecha_inicio,
@@ -307,13 +311,14 @@ router.post('/sync', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (r
       await client.query(
         `INSERT INTO lotes (
           id, empresa_id, codigo, nombre, especie, cantidad_inicial, cantidad_actual,
-          peso_inicial_animal_kg, peso_final_kg, costo_compra_total, valor_venta_total,
-          fecha_inicio, estado
+          peso_inicial_animal_kg, peso_final_kg, carne_aprovechada_kg, costo_compra_total,
+          valor_venta_total, fecha_inicio, estado
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
         ON CONFLICT (id) DO UPDATE SET
           cantidad_actual = EXCLUDED.cantidad_actual,
           peso_final_kg = EXCLUDED.peso_final_kg,
+          carne_aprovechada_kg = EXCLUDED.carne_aprovechada_kg,
           valor_venta_total = EXCLUDED.valor_venta_total`,
         [
           l.id,
@@ -325,6 +330,7 @@ router.post('/sync', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (r
           Number(l.cantidad_actual ?? l.cantidad_inicial ?? 0),
           Number(l.peso_inicial_animal_kg || 0),
           Number(l.peso_final_kg || 0),
+          Number(l.carne_aprovechada_kg || 0),
           Number(l.costo_compra_total || 0),
           Number(l.valor_venta_total || 0),
           l.fecha_inicio || new Date().toISOString().slice(0, 10),
