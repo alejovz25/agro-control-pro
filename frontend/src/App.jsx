@@ -32,7 +32,7 @@ function borrarSeguro(clave) {
   }
 }
 
-// Gráfica agrupada por fecha: suma todos los producidos y vendidos del mismo día (1 solo punto por fecha)
+// Gráfica agrupada por fecha (1 punto por día): separa Carne (C), Otra Producción (P) y Vendido (V)
 function GraficaLote({ registros = [], ventas = [] }) {
   const puntos = useMemo(() => {
     const porFecha = new Map();
@@ -43,6 +43,7 @@ function GraficaLote({ registros = [], ventas = [] }) {
         porFecha.set(fechaKey, {
           fecha: fechaKey,
           label: fechaKey.length >= 10 ? fechaKey.slice(5) : fechaKey,
+          carne: 0,
           producido: 0,
           vendido: 0
         });
@@ -55,7 +56,12 @@ function GraficaLote({ registros = [], ventas = [] }) {
         continue;
       }
       const dia = asegurarDia(r.fecha_registro);
-      dia.producido += Number(r.valor_principal || 0);
+      const valor = Number(r.valor_principal || 0);
+      if (r.tipo_registro === 'PESO_KG') {
+        dia.carne += valor;
+      } else {
+        dia.producido += valor;
+      }
     }
 
     for (const v of ventas) {
@@ -81,22 +87,27 @@ function GraficaLote({ registros = [], ventas = [] }) {
     );
   }
 
-  const maxVal = Math.max(...puntos.map((p) => Math.max(p.producido, p.vendido)), 1);
-  const width = 460;
-  const height = 180;
-  const padX = 34;
-  const padY = 24;
+  const maxVal = Math.max(
+    ...puntos.map((p) => Math.max(p.carne, p.producido, p.vendido)),
+    1
+  );
+  const width = 480;
+  const height = 190;
+  const padX = 36;
+  const padY = 26;
 
   const coords = puntos.map((p, i) => {
     const x =
       puntos.length === 1
         ? width / 2
         : padX + (i / (puntos.length - 1)) * (width - padX * 2);
+    const yCarne = height - padY - (p.carne / maxVal) * (height - padY * 2);
     const yProd = height - padY - (p.producido / maxVal) * (height - padY * 2);
     const yVend = height - padY - (p.vendido / maxVal) * (height - padY * 2);
-    return { ...p, x, yProd, yVend };
+    return { ...p, x, yCarne, yProd, yVend };
   });
 
+  const polylineCarne = coords.map((c) => `${c.x},${c.yCarne}`).join(' ');
   const polylineProd = coords.map((c) => `${c.x},${c.yProd}`).join(' ');
   const polylineVend = coords.map((c) => `${c.x},${c.yVend}`).join(' ');
 
@@ -104,12 +115,16 @@ function GraficaLote({ registros = [], ventas = [] }) {
     <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <span className="font-semibold text-slate-800">
-          Producido vs. Vendido por Día (1 valor por fecha)
+          Carne vs. Producción vs. Vendido por Día (1 punto por fecha)
         </span>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" />
+            Carne (Kg)
+          </span>
           <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
-            Producido
+            Leche / Huevos
           </span>
           <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
             <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
@@ -119,7 +134,7 @@ function GraficaLote({ registros = [], ventas = [] }) {
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 overflow-visible">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-48 overflow-visible">
         <line
           x1={padX}
           y1={height - padY}
@@ -128,19 +143,24 @@ function GraficaLote({ registros = [], ventas = [] }) {
           stroke="#cbd5e1"
           strokeWidth="1"
         />
+        <polyline fill="none" stroke="#d97706" strokeWidth="2.5" points={polylineCarne} />
         <polyline fill="none" stroke="#059669" strokeWidth="2.5" points={polylineProd} />
         <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" points={polylineVend} />
         {coords.map((c) => (
           <g key={c.fecha}>
+            <circle cx={c.x} cy={c.yCarne} r="4" fill="#d97706" />
             <circle cx={c.x} cy={c.yProd} r="4" fill="#059669" />
             <circle cx={c.x} cy={c.yVend} r="4" fill="#2563eb" />
             <text x={c.x} y={height - 5} textAnchor="middle" fontSize="10" fill="#475569">
               {c.label}
             </text>
-            <text x={c.x} y={c.yProd - 8} textAnchor="middle" fontSize="10" fill="#065f46">
+            <text x={c.x} y={c.yCarne - 8} textAnchor="middle" fontSize="9.5" fill="#b45309">
+              C:{c.carne}
+            </text>
+            <text x={c.x} y={c.yProd - 18} textAnchor="middle" fontSize="9.5" fill="#065f46">
               P:{c.producido}
             </text>
-            <text x={c.x} y={c.yVend + 14} textAnchor="middle" fontSize="10" fill="#1d4ed8">
+            <text x={c.x} y={c.yVend + 13} textAnchor="middle" fontSize="9.5" fill="#1d4ed8">
               V:{c.vendido}
             </text>
           </g>
@@ -174,17 +194,21 @@ export default function App() {
   const [movimientos, setMovimientos] = useState([]);
   const [seguimientos, setSeguimientos] = useState([]);
 
-  const [precios, setPrecios] = useState(() => {
+  // Precios agregados por lote (clave: lote_id)
+  const [preciosPorLote, setPreciosPorLote] = useState(() => {
     try {
-      const p = JSON.parse(leerSeguro('agro_precios_productos') || '{}');
-      return {
-        precio_leche: Number(p.precio_leche || 0),
-        precio_huevo: Number(p.precio_huevo || 0),
-        precio_carne_kg: Number(p.precio_carne_kg || 0)
-      };
+      const p = JSON.parse(leerSeguro('agro_precios_por_lote') || '{}');
+      return p && typeof p === 'object' ? p : {};
     } catch {
-      return { precio_leche: 0, precio_huevo: 0, precio_carne_kg: 0 };
+      return {};
     }
+  });
+
+  const [lotePrecioId, setLotePrecioId] = useState('');
+  const [formPrecioLote, setFormPrecioLote] = useState({
+    precio_leche: 0,
+    precio_huevo: 0,
+    precio_carne_kg: 0
   });
 
   const rolUsuario = String(usuario?.rol || 'OPERARIO').toUpperCase();
@@ -247,6 +271,44 @@ export default function App() {
     fecha: new Date().toISOString().slice(0, 10),
     archivo: null
   });
+
+  useEffect(() => {
+    if (lotes.length > 0 && !lotePrecioId) {
+      setLotePrecioId(lotes[0].id);
+    }
+  }, [lotes, lotePrecioId]);
+
+  useEffect(() => {
+    if (!lotePrecioId) return;
+    const actual = preciosPorLote[lotePrecioId] || {
+      precio_leche: 0,
+      precio_huevo: 0,
+      precio_carne_kg: 0
+    };
+    setFormPrecioLote({
+      precio_leche: Number(actual.precio_leche || 0),
+      precio_huevo: Number(actual.precio_huevo || 0),
+      precio_carne_kg: Number(actual.precio_carne_kg || 0)
+    });
+  }, [lotePrecioId, preciosPorLote]);
+
+  const obtenerPreciosDeLote = useCallback(
+    (loteId) => {
+      if (!loteId) {
+        return { precio_leche: 0, precio_huevo: 0, precio_carne_kg: 0 };
+      }
+      const p = preciosPorLote[loteId];
+      if (!p) {
+        return { precio_leche: 0, precio_huevo: 0, precio_carne_kg: 0 };
+      }
+      return {
+        precio_leche: Number(p.precio_leche || 0),
+        precio_huevo: Number(p.precio_huevo || 0),
+        precio_carne_kg: Number(p.precio_carne_kg || 0)
+      };
+    },
+    [preciosPorLote]
+  );
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -329,14 +391,18 @@ export default function App() {
 
       if (resPrecios.ok) {
         const dataPrecios = await resPrecios.json().catch(() => null);
-        if (dataPrecios) {
-          const limpios = {
-            precio_leche: Number(dataPrecios.precio_leche || 0),
-            precio_huevo: Number(dataPrecios.precio_huevo || 0),
-            precio_carne_kg: Number(dataPrecios.precio_carne_kg || 0)
-          };
-          setPrecios(limpios);
-          guardarSeguro('agro_precios_productos', JSON.stringify(limpios));
+        if (dataPrecios && Array.isArray(dataPrecios.por_lote)) {
+          const mapa = {};
+          for (const item of dataPrecios.por_lote) {
+            if (!item?.lote_id) continue;
+            mapa[item.lote_id] = {
+              precio_leche: Number(item.precio_leche || 0),
+              precio_huevo: Number(item.precio_huevo || 0),
+              precio_carne_kg: Number(item.precio_carne_kg || 0)
+            };
+          }
+          setPreciosPorLote(mapa);
+          guardarSeguro('agro_precios_por_lote', JSON.stringify(mapa));
         }
       }
 
@@ -390,18 +456,26 @@ export default function App() {
     setMensajeEstado(`Bienvenido, ${usuarioSeguro.nombre} (${usuarioSeguro.rol})`);
   };
 
-  const handleGuardarPrecios = async (e) => {
+  const handleGuardarPreciosLote = async (e) => {
     e.preventDefault();
     if (!esAdmin) return;
+    if (!lotePrecioId) {
+      setMensajeEstado('Selecciona un lote para configurar sus precios.');
+      return;
+    }
 
     const limpios = {
-      precio_leche: Math.max(0, Number(precios.precio_leche || 0)),
-      precio_huevo: Math.max(0, Number(precios.precio_huevo || 0)),
-      precio_carne_kg: Math.max(0, Number(precios.precio_carne_kg || 0))
+      precio_leche: Math.max(0, Number(formPrecioLote.precio_leche || 0)),
+      precio_huevo: Math.max(0, Number(formPrecioLote.precio_huevo || 0)),
+      precio_carne_kg: Math.max(0, Number(formPrecioLote.precio_carne_kg || 0))
     };
 
-    setPrecios(limpios);
-    guardarSeguro('agro_precios_productos', JSON.stringify(limpios));
+    const siguienteMapa = {
+      ...preciosPorLote,
+      [lotePrecioId]: limpios
+    };
+    setPreciosPorLote(siguienteMapa);
+    guardarSeguro('agro_precios_por_lote', JSON.stringify(siguienteMapa));
 
     try {
       if (online && token) {
@@ -411,23 +485,35 @@ export default function App() {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify(limpios)
+          body: JSON.stringify({
+            lote_id: lotePrecioId,
+            ...limpios
+          })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error || `Error HTTP ${res.status} al guardar precios`);
+          throw new Error(data.error || `Error HTTP ${res.status} al guardar precios del lote`);
         }
-        const confirmados = {
-          precio_leche: Number(data.precio_leche ?? limpios.precio_leche),
-          precio_huevo: Number(data.precio_huevo ?? limpios.precio_huevo),
-          precio_carne_kg: Number(data.precio_carne_kg ?? limpios.precio_carne_kg)
-        };
-        setPrecios(confirmados);
-        guardarSeguro('agro_precios_productos', JSON.stringify(confirmados));
+        if (Array.isArray(data.por_lote)) {
+          const mapaServidor = {};
+          for (const item of data.por_lote) {
+            if (!item?.lote_id) continue;
+            mapaServidor[item.lote_id] = {
+              precio_leche: Number(item.precio_leche || 0),
+              precio_huevo: Number(item.precio_huevo || 0),
+              precio_carne_kg: Number(item.precio_carne_kg || 0)
+            };
+          }
+          setPreciosPorLote(mapaServidor);
+          guardarSeguro('agro_precios_por_lote', JSON.stringify(mapaServidor));
+        }
       }
-      setMensajeEstado('Precios de Leche, Huevos y Carne guardados.');
+      const loteObj = lotes.find((l) => l.id === lotePrecioId);
+      setMensajeEstado(
+        `Precios guardados exclusivamente para el lote ${loteObj?.codigo || ''} ${loteObj?.nombre || ''}.`
+      );
     } catch (err) {
-      setMensajeEstado(err.message || 'Error al guardar precios de productos');
+      setMensajeEstado(err.message || 'Error al guardar precios del lote');
     }
   };
 
@@ -492,10 +578,12 @@ export default function App() {
         const creado = await res.json().catch(() => ({}));
         const loteFinal = { ...(creado?.id ? creado : lotePayload), pendiente_sync: false };
         setLotes((prev) => [loteFinal, ...prev]);
+        if (!lotePrecioId) setLotePrecioId(loteFinal.id);
         if (db.lotes) await db.lotes.put(loteFinal);
         await cargarDatosServidor();
       } else {
         setLotes((prev) => [lotePayload, ...prev]);
+        if (!lotePrecioId) setLotePrecioId(lotePayload.id);
         if (db.lotes) await db.lotes.put(lotePayload);
         if (movCompra) {
           setMovimientos((prev) => [movCompra, ...prev]);
@@ -538,6 +626,7 @@ export default function App() {
       setMovimientos((prev) => prev.filter((m) => m.lote_id !== loteId));
       if (db.lotes) await db.lotes.delete(loteId).catch(() => {});
       if (loteSeleccionadoId === loteId) setLoteSeleccionadoId(null);
+      if (lotePrecioId === loteId) setLotePrecioId('');
       setMensajeEstado('Lote eliminado.');
     } catch (err) {
       setMensajeEstado(err.message);
@@ -779,12 +868,16 @@ export default function App() {
     }
   };
 
-  const obtenerPrecioUnitario = (prodTipo) => {
-    if (prodTipo === 'LECHE') return Number(precios.precio_leche || 0);
-    if (prodTipo === 'HUEVO') return Number(precios.precio_huevo || 0);
-    if (prodTipo === 'CARNE') return Number(precios.precio_carne_kg || 0);
-    return 0;
-  };
+  const obtenerPrecioUnitarioLote = useCallback(
+    (loteId, prodTipo) => {
+      const pLote = obtenerPreciosDeLote(loteId);
+      if (prodTipo === 'LECHE') return Number(pLote.precio_leche || 0);
+      if (prodTipo === 'HUEVO') return Number(pLote.precio_huevo || 0);
+      if (prodTipo === 'CARNE') return Number(pLote.precio_carne_kg || 0);
+      return 0;
+    },
+    [obtenerPreciosDeLote]
+  );
 
   const calcularDisponibleLote = useCallback(
     (loteId, prodTipo) => {
@@ -850,7 +943,7 @@ export default function App() {
 
     const prodTipo = ventaProducto.producto_tipo;
     const cantProd = Math.max(0, Number(ventaProducto.cantidad_producto || 0));
-    const precioUnit = obtenerPrecioUnitario(prodTipo);
+    const precioUnit = obtenerPrecioUnitarioLote(targetLoteId, prodTipo);
 
     if (cantProd <= 0) {
       setMensajeEstado('Ingresa la cantidad vendida.');
@@ -858,7 +951,7 @@ export default function App() {
     }
     if (precioUnit <= 0) {
       setMensajeEstado(
-        `El administrador no ha configurado el precio de ${prodTipo}. Pídele configurarlo.`
+        `El administrador no ha configurado el precio de ${prodTipo} para este lote.`
       );
       return;
     }
@@ -1145,11 +1238,12 @@ export default function App() {
     ? movimientos.filter((m) => m.lote_id === loteDetalle.id)
     : [];
 
-  const precioVentaActual = obtenerPrecioUnitario(ventaProducto.producto_tipo);
+  const loteVentaIdActivo = ventaProducto.lote_id || lotes[0]?.id || '';
+  const preciosLoteVenta = obtenerPreciosDeLote(loteVentaIdActivo);
+  const precioVentaActual = obtenerPrecioUnitarioLote(loteVentaIdActivo, ventaProducto.producto_tipo);
   const cantidadVentaNum = Number(ventaProducto.cantidad_producto || 0);
   const cantAnimalesCarneNum = Math.max(1, Number(ventaProducto.cantidad_animales || 1));
 
-  const loteVentaIdActivo = ventaProducto.lote_id || lotes[0]?.id || '';
   const dispVentaActual = loteVentaIdActivo
     ? calcularDisponibleLote(loteVentaIdActivo, ventaProducto.producto_tipo)
     : { disponible: 0, producido: 0, vendido: 0, animalesActuales: 0 };
@@ -1282,7 +1376,7 @@ export default function App() {
                   : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
-              Movimientos y Precios
+              Movimientos y Precios por Lote
             </button>
           )}
         </div>
@@ -1345,18 +1439,37 @@ export default function App() {
           <>
             {esAdmin && (
               <form
-                onSubmit={handleGuardarPrecios}
+                onSubmit={handleGuardarPreciosLote}
                 className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base font-bold text-slate-800">
-                    Precios de Venta Definidos por el Administrador (Leche, Huevos y Carne)
+                    Precios de Venta por Lote (Bovinos, Gallinas / Tipo de Huevo, Carne)
                   </h2>
                   <span className="text-xs text-slate-500">
-                    Aplican automáticamente cuando el operario vende productos
+                    Cada lote tiene sus propios precios para no mezclar especies ni tipos de gallina
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Lote a Configurar
+                    </label>
+                    <select
+                      value={lotePrecioId}
+                      onChange={(e) => setLotePrecioId(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium"
+                    >
+                      <option value="">Seleccionar lote...</option>
+                      {lotes.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.codigo} - {l.nombre} ({l.especie})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
                       Precio Leche ($ / Litro)
@@ -1365,45 +1478,52 @@ export default function App() {
                       type="number"
                       step="any"
                       min="0"
-                      value={precios.precio_leche}
-                      onChange={(e) => setPrecios({ ...precios, precio_leche: e.target.value })}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Precio Huevo ($ / Unidad)
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={precios.precio_huevo}
-                      onChange={(e) => setPrecios({ ...precios, precio_huevo: e.target.value })}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Precio Carne ($ / Kg Aprovechado)
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={precios.precio_carne_kg}
+                      value={formPrecioLote.precio_leche}
                       onChange={(e) =>
-                        setPrecios({ ...precios, precio_carne_kg: e.target.value })
+                        setFormPrecioLote({ ...formPrecioLote, precio_leche: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Precio Huevo del Lote ($ / Und)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={formPrecioLote.precio_huevo}
+                      onChange={(e) =>
+                        setFormPrecioLote({ ...formPrecioLote, precio_huevo: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Precio Carne del Lote ($ / Kg)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={formPrecioLote.precio_carne_kg}
+                      onChange={(e) =>
+                        setFormPrecioLote({ ...formPrecioLote, precio_carne_kg: e.target.value })
                       }
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                     />
                   </div>
                 </div>
+
                 <button
                   type="submit"
                   className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-4 py-2 rounded-lg text-sm"
                 >
-                  Guardar Precios de Venta
+                  Guardar Precios para este Lote
                 </button>
               </form>
             )}
@@ -1415,7 +1535,7 @@ export default function App() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base font-bold text-emerald-900">
-                    Venta de Producto (Leche, Huevos y Carne)
+                    Venta de Producto por Lote (Leche, Huevos y Carne)
                   </h2>
                   <span
                     className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
@@ -1424,14 +1544,14 @@ export default function App() {
                         : 'text-emerald-800 bg-emerald-50'
                     }`}
                   >
-                    Precio unitario: ${precioVentaActual.toLocaleString()} &bull; Valor a pagar:{' '}
+                    Precio lote: ${precioVentaActual.toLocaleString()} &bull; Valor a pagar:{' '}
                     {sobrepasaDisponible ? 'BLOQUEADO ($0)' : `$${valorAPagar.toLocaleString()}`}
                   </span>
                 </div>
 
                 {loteVentaIdActivo && (
                   <p className="text-xs text-slate-600">
-                    Disponible estimado en el lote para {ventaProducto.producto_tipo}:{' '}
+                    Disponible en el lote para {ventaProducto.producto_tipo}:{' '}
                     <strong>{dispVentaActual.disponible}</strong>{' '}
                     {ventaProducto.producto_tipo === 'LECHE'
                       ? 'L'
@@ -1463,7 +1583,7 @@ export default function App() {
                       <option value="">Seleccionar lote...</option>
                       {lotes.map((l) => (
                         <option key={l.id} value={l.id}>
-                          {l.codigo} - {l.nombre} ({l.cantidad_actual ?? l.cantidad_inicial} und)
+                          {l.codigo} - {l.nombre} ({l.especie})
                         </option>
                       ))}
                     </select>
@@ -1485,15 +1605,16 @@ export default function App() {
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                     >
                       <option value="LECHE">
-                        Leche (Litros) — ${Number(precios.precio_leche || 0).toLocaleString()}/L
+                        Leche (Litros) — ${Number(preciosLoteVenta.precio_leche || 0).toLocaleString()}
+                        /L
                       </option>
                       <option value="HUEVO">
-                        Huevos (Unidades) — ${Number(precios.precio_huevo || 0).toLocaleString()}
-                        /und
+                        Huevos (Unidades) — $
+                        {Number(preciosLoteVenta.precio_huevo || 0).toLocaleString()}/und
                       </option>
                       <option value="CARNE">
                         Carne (Kg provecho) — $
-                        {Number(precios.precio_carne_kg || 0).toLocaleString()}/kg
+                        {Number(preciosLoteVenta.precio_carne_kg || 0).toLocaleString()}/kg
                       </option>
                     </select>
                   </div>
@@ -1629,7 +1750,7 @@ export default function App() {
                         onChange={(e) => setNuevoSeg({ ...nuevoSeg, tipo_registro: e.target.value })}
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       >
-                        <option value="PESO_KG">Peso / Carne Producida (Kg)</option>
+                        <option value="PESO_KG">Carne / Peso Producido (Kg)</option>
                         <option value="LECHE_LITROS">Leche (Litros)</option>
                         <option value="HUEVOS">Producción de Huevos</option>
                         {esAdmin && <option value="SANIDAD">Sanidad / Medicamento</option>}
@@ -1773,7 +1894,7 @@ export default function App() {
                     <input
                       type="text"
                       required
-                      placeholder="Nombre del lote"
+                      placeholder="Nombre del lote (ej. Ponedoras Rojas)"
                       value={nuevoLote.nombre}
                       onChange={(e) => setNuevoLote({ ...nuevoLote, nombre: e.target.value })}
                       className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
@@ -1789,6 +1910,7 @@ export default function App() {
                       <option value="Bovinos Cárnicos">Bovinos Cárnicos</option>
                       <option value="Porcinos Cárnicos">Porcinos Cárnicos</option>
                       <option value="Avicultura Engorde">Avicultura Engorde</option>
+                      <option value="Avicultura Ponedora">Avicultura Ponedora</option>
                       <option value="Bovinos Leche">Bovinos Leche</option>
                       <option value="Ovinos/Caprinos">Ovinos/Caprinos</option>
                     </select>
@@ -1843,7 +1965,7 @@ export default function App() {
                   <p className="text-sm text-slate-600">
                     {esTecnico
                       ? 'Como Técnico Veterinario puedes registrar la sanidad y aplicación de medicamentos por lote y consultar reportes y gráficas.'
-                      : 'Como Operario puedes registrar el control diario, vender leche, huevos o carne según los precios fijados por el administrador y revisar la comparación con lo producido.'}
+                      : 'Como Operario puedes registrar el control diario, vender leche, huevos o carne según los precios fijados para cada lote y revisar la comparación con lo producido.'}
                   </p>
                 </div>
               )}
@@ -1871,64 +1993,71 @@ export default function App() {
                     <thead className="border-b text-xs uppercase text-slate-500">
                       <tr>
                         <th className="py-2 pr-4">Código</th>
-                        <th className="py-2 pr-4">Nombre</th>
+                        <th className="py-2 pr-4">Nombre / Especie</th>
                         <th className="py-2 pr-4">Animales</th>
-                        <th className="py-2 pr-4">Peso Final / Carne Provecho</th>
+                        <th className="py-2 pr-4">Precios Lote (L/H/C)</th>
                         <th className="py-2 pr-4">Ingresos / Compra</th>
                         <th className="py-2">Acción</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {lotes.map((lote) => (
-                        <tr
-                          key={lote.id}
-                          onClick={() => setLoteSeleccionadoId(lote.id)}
-                          className="hover:bg-emerald-50/60 cursor-pointer transition"
-                        >
-                          <td className="py-2.5 pr-4 font-semibold text-emerald-900">
-                            {lote.codigo}
-                          </td>
-                          <td className="py-2.5 pr-4">{lote.nombre}</td>
-                          <td className="py-2.5 pr-4 font-medium">
-                            {lote.cantidad_actual ?? lote.cantidad_inicial} /{' '}
-                            {lote.cantidad_inicial}
-                          </td>
-                          <td className="py-2.5 pr-4">
-                            {Number(lote.peso_final_kg || 0)} kg /{' '}
-                            <strong>{Number(lote.carne_aprovechada_kg || 0)} kg</strong>
-                          </td>
-                          <td className="py-2.5 pr-4">
-                            <span className="text-emerald-700 font-semibold">
-                              ${Number(lote.valor_venta_total || 0).toLocaleString()}
-                            </span>{' '}
-                            / ${Number(lote.costo_compra_total || 0).toLocaleString()}
-                          </td>
-                          <td className="py-2.5 space-x-1.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setLoteSeleccionadoId(lote.id);
-                              }}
-                              className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
-                            >
-                              Abrir
-                            </button>
-                            {esAdmin && (
+                      {lotes.map((lote) => {
+                        const pL = obtenerPreciosDeLote(lote.id);
+                        return (
+                          <tr
+                            key={lote.id}
+                            onClick={() => setLoteSeleccionadoId(lote.id)}
+                            className="hover:bg-emerald-50/60 cursor-pointer transition"
+                          >
+                            <td className="py-2.5 pr-4 font-semibold text-emerald-900">
+                              {lote.codigo}
+                            </td>
+                            <td className="py-2.5 pr-4">
+                              {lote.nombre}{' '}
+                              <span className="text-xs text-slate-500">({lote.especie})</span>
+                            </td>
+                            <td className="py-2.5 pr-4 font-medium">
+                              {lote.cantidad_actual ?? lote.cantidad_inicial} /{' '}
+                              {lote.cantidad_inicial}
+                            </td>
+                            <td className="py-2.5 pr-4 text-xs">
+                              L: ${pL.precio_leche.toLocaleString()} &bull; H: $
+                              {pL.precio_huevo.toLocaleString()} &bull; C: $
+                              {pL.precio_carne_kg.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 pr-4">
+                              <span className="text-emerald-700 font-semibold">
+                                ${Number(lote.valor_venta_total || 0).toLocaleString()}
+                              </span>{' '}
+                              / ${Number(lote.costo_compra_total || 0).toLocaleString()}
+                            </td>
+                            <td className="py-2.5 space-x-1.5">
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleEliminarLote(lote.id);
+                                  setLoteSeleccionadoId(lote.id);
                                 }}
-                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
                               >
-                                Eliminar
+                                Abrir
                               </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                              {esAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleEliminarLote(lote.id);
+                                  }}
+                                  className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                >
+                                  Eliminar
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1942,7 +2071,7 @@ export default function App() {
             <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-slate-800">
-                  Reporte por Lotes: Comparación vs. Producción/Ingresos Diarios y Carne de Provecho
+                  Reporte por Lotes: Precios Propios, Producción vs. Venta y Carne de Provecho
                 </h2>
                 {esAdmin && (
                   <button
@@ -1968,6 +2097,7 @@ export default function App() {
                   const movsLote = movimientos.filter(
                     (m) => m.lote_id === l.id && String(m.tipo || '').toUpperCase() === 'VENTA'
                   );
+                  const pL = obtenerPreciosDeLote(l.id);
 
                   const mortTotal = segs.reduce((a, s) => a + Number(s.mortalidad || 0), 0);
                   const ingTotal = segs.reduce((a, s) => a + Number(s.ingresos_animales || 0), 0);
@@ -1979,7 +2109,7 @@ export default function App() {
                   const huevosProducidos = segs
                     .filter((s) => s.tipo_registro === 'HUEVOS')
                     .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
-                  const pesoReportadoDiario = segs
+                  const carneProducidaKg = segs
                     .filter((s) => s.tipo_registro === 'PESO_KG')
                     .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
 
@@ -2002,7 +2132,7 @@ export default function App() {
                   const excedeLeche = lecheVendida > lecheProducida;
                   const excedeHuevos = huevosVendidos > huevosProducidos;
                   const excedeCarne =
-                    pesoReportadoDiario > 0 && carneVendidaKg > pesoReportadoDiario;
+                    carneProducidaKg > 0 && carneVendidaKg > carneProducidaKg;
 
                   return (
                     <div
@@ -2011,7 +2141,8 @@ export default function App() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="font-bold text-slate-900">
-                          {l.codigo} — {l.nombre}
+                          {l.codigo} — {l.nombre}{' '}
+                          <span className="text-xs font-normal text-slate-500">({l.especie})</span>
                         </h3>
                         <div className="flex items-center gap-2">
                           <button
@@ -2034,21 +2165,24 @@ export default function App() {
                       </div>
 
                       <p className="text-xs text-slate-600">
+                        Precios lote: Leche <strong>${pL.precio_leche.toLocaleString()}</strong>{' '}
+                        &bull; Huevo <strong>${pL.precio_huevo.toLocaleString()}</strong> &bull;
+                        Carne <strong>${pL.precio_carne_kg.toLocaleString()}/kg</strong>
+                      </p>
+
+                      <p className="text-xs text-slate-600">
                         Animales actuales: <strong>{l.cantidad_actual ?? l.cantidad_inicial}</strong>{' '}
                         (+{ingTotal} ingresos / -{mortTotal} mortalidad) &bull; Alimento:{' '}
                         <strong>{alimTotal} kg</strong>
                       </p>
 
                       <p className="text-xs text-slate-600">
-                        Peso final lote: <strong>{pesoFinalLote} kg</strong> &bull; Carne sacada de
-                        provecho (venta): <strong>{carneAprovechadaTotal} kg</strong>{' '}
-                        {excedeCarne ? (
+                        Carne producida: <strong>{carneProducidaKg} kg</strong> &bull; Carne
+                        provecho venta: <strong>{carneAprovechadaTotal} kg</strong> &bull; Peso
+                        final: <strong>{pesoFinalLote} kg</strong>{' '}
+                        {excedeCarne && (
                           <span className="text-red-600 font-semibold">
-                            (Supera {pesoReportadoDiario} kg reportados en diario)
-                          </span>
-                        ) : (
-                          <span className="text-emerald-700 font-semibold">
-                            (Coincide con reporte)
+                            (Venta supera producción registrada)
                           </span>
                         )}
                       </p>
@@ -2383,7 +2517,7 @@ export default function App() {
                       onChange={(e) => setNuevoSeg({ ...nuevoSeg, tipo_registro: e.target.value })}
                       className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     >
-                      <option value="PESO_KG">Peso (Kg)</option>
+                      <option value="PESO_KG">Carne / Peso (Kg)</option>
                       <option value="LECHE_LITROS">Leche (L)</option>
                       <option value="HUEVOS">Huevos</option>
                       <option value="SANIDAD">Sanidad / Medicamento</option>
@@ -2408,7 +2542,7 @@ export default function App() {
                       onChange={(e) => setNuevoSeg({ ...nuevoSeg, tipo_registro: e.target.value })}
                       className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     >
-                      <option value="PESO_KG">Peso (Kg)</option>
+                      <option value="PESO_KG">Carne / Peso (Kg)</option>
                       <option value="LECHE_LITROS">Leche (L)</option>
                       <option value="HUEVOS">Huevos</option>
                       {esAdmin && <option value="SANIDAD">Sanidad / Medicamento</option>}
