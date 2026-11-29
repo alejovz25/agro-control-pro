@@ -32,52 +32,94 @@ function borrarSeguro(clave) {
   }
 }
 
-function GraficaLote({ registros = [] }) {
+// Gráfica agrupada por fecha: suma todos los producidos y vendidos del mismo día (1 solo punto por fecha)
+function GraficaLote({ registros = [], ventas = [] }) {
   const puntos = useMemo(() => {
-    const ordenados = [...registros]
-      .filter((r) => r.tipo_registro !== 'SANIDAD')
-      .sort((a, b) => String(a.fecha_registro || '').localeCompare(String(b.fecha_registro || '')))
+    const porFecha = new Map();
+
+    const asegurarDia = (fechaRaw) => {
+      const fechaKey = String(fechaRaw || '').slice(0, 10) || 'Sin fecha';
+      if (!porFecha.has(fechaKey)) {
+        porFecha.set(fechaKey, {
+          fecha: fechaKey,
+          label: fechaKey.length >= 10 ? fechaKey.slice(5) : fechaKey,
+          producido: 0,
+          vendido: 0
+        });
+      }
+      return porFecha.get(fechaKey);
+    };
+
+    for (const r of registros) {
+      if (r.tipo_registro === 'SANIDAD' || String(r.tipo_registro || '').startsWith('VENTA_')) {
+        continue;
+      }
+      const dia = asegurarDia(r.fecha_registro);
+      dia.producido += Number(r.valor_principal || 0);
+    }
+
+    for (const v of ventas) {
+      if (String(v.tipo || '').toUpperCase() !== 'VENTA') continue;
+      const dia = asegurarDia(v.fecha);
+      const cantVendida =
+        Number(v.cantidad_producto || 0) > 0
+          ? Number(v.cantidad_producto || 0)
+          : Number(v.monto || 0);
+      dia.vendido += cantVendida;
+    }
+
+    return [...porFecha.values()]
+      .sort((a, b) => a.fecha.localeCompare(b.fecha))
       .slice(-10);
-    return ordenados.map((r, idx) => ({
-      idx,
-      label: String(r.fecha_registro || '').slice(5) || `#${idx + 1}`,
-      valor: Number(r.valor_principal || 0),
-      alimento: Number(r.alimento_kg || 0)
-    }));
-  }, [registros]);
+  }, [registros, ventas]);
 
   if (puntos.length === 0) {
     return (
       <p className="text-xs text-slate-500 py-6 text-center">
-        Aún no hay registros numéricos para graficar en este lote.
+        Aún no hay registros de producción o ventas para graficar en este lote.
       </p>
     );
   }
 
-  const maxVal = Math.max(...puntos.map((p) => Math.max(p.valor, p.alimento)), 1);
-  const width = 440;
-  const height = 160;
-  const padX = 32;
-  const padY = 20;
+  const maxVal = Math.max(...puntos.map((p) => Math.max(p.producido, p.vendido)), 1);
+  const width = 460;
+  const height = 180;
+  const padX = 34;
+  const padY = 24;
 
   const coords = puntos.map((p, i) => {
     const x =
       puntos.length === 1
         ? width / 2
         : padX + (i / (puntos.length - 1)) * (width - padX * 2);
-    const y = height - padY - (p.valor / maxVal) * (height - padY * 2);
-    return { ...p, x, y };
+    const yProd = height - padY - (p.producido / maxVal) * (height - padY * 2);
+    const yVend = height - padY - (p.vendido / maxVal) * (height - padY * 2);
+    return { ...p, x, yProd, yVend };
   });
 
-  const polylinePoints = coords.map((c) => `${c.x},${c.y}`).join(' ');
+  const polylineProd = coords.map((c) => `${c.x},${c.yProd}`).join(' ');
+  const polylineVend = coords.map((c) => `${c.x},${c.yVend}`).join(' ');
 
   return (
-    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
-      <div className="flex items-center justify-between text-xs text-slate-600 mb-2">
-        <span className="font-semibold text-slate-800">Evolución de Control (Valor Diario)</span>
-        <span>Máx: {maxVal}</span>
+    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span className="font-semibold text-slate-800">
+          Producido vs. Vendido por Día (1 valor por fecha)
+        </span>
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
+            Producido
+          </span>
+          <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
+            Vendido
+          </span>
+          <span>Máx: {maxVal}</span>
+        </div>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-40 overflow-visible">
+
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 overflow-visible">
         <line
           x1={padX}
           y1={height - padY}
@@ -86,15 +128,20 @@ function GraficaLote({ registros = [] }) {
           stroke="#cbd5e1"
           strokeWidth="1"
         />
-        <polyline fill="none" stroke="#047857" strokeWidth="2.5" points={polylinePoints} />
+        <polyline fill="none" stroke="#059669" strokeWidth="2.5" points={polylineProd} />
+        <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" points={polylineVend} />
         {coords.map((c) => (
-          <g key={c.idx}>
-            <circle cx={c.x} cy={c.y} r="4" fill="#047857" />
-            <text x={c.x} y={height - 4} textAnchor="middle" fontSize="10" fill="#475569">
+          <g key={c.fecha}>
+            <circle cx={c.x} cy={c.yProd} r="4" fill="#059669" />
+            <circle cx={c.x} cy={c.yVend} r="4" fill="#2563eb" />
+            <text x={c.x} y={height - 5} textAnchor="middle" fontSize="10" fill="#475569">
               {c.label}
             </text>
-            <text x={c.x} y={c.y - 8} textAnchor="middle" fontSize="10" fill="#065f46">
-              {c.valor}
+            <text x={c.x} y={c.yProd - 8} textAnchor="middle" fontSize="10" fill="#065f46">
+              P:{c.producido}
+            </text>
+            <text x={c.x} y={c.yVend + 14} textAnchor="middle" fontSize="10" fill="#1d4ed8">
+              V:{c.vendido}
             </text>
           </g>
         ))}
@@ -488,6 +535,7 @@ export default function App() {
       }
       setLotes((prev) => prev.filter((l) => l.id !== loteId));
       setSeguimientos((prev) => prev.filter((s) => s.lote_id !== loteId));
+      setMovimientos((prev) => prev.filter((m) => m.lote_id !== loteId));
       if (db.lotes) await db.lotes.delete(loteId).catch(() => {});
       if (loteSeleccionadoId === loteId) setLoteSeleccionadoId(null);
       setMensajeEstado('Lote eliminado.');
@@ -538,6 +586,8 @@ export default function App() {
     if (!esAdmin) return;
     if (!window.confirm('¿Eliminar este movimiento contable?')) return;
 
+    const movObjetivo = movimientos.find((m) => m.id === movId);
+
     try {
       if (online && token) {
         const res = await fetch(`${API_URL}/api/finanzas/movimientos/${movId}`, {
@@ -548,10 +598,26 @@ export default function App() {
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.error || 'No se pudo eliminar el movimiento');
         }
+        setMovimientos((prev) => prev.filter((m) => m.id !== movId));
+        if (db.gastos) await db.gastos.delete(movId).catch(() => {});
+        await cargarDatosServidor();
+      } else {
+        setMovimientos((prev) => prev.filter((m) => m.id !== movId));
+        if (db.gastos) await db.gastos.delete(movId).catch(() => {});
+        if (movObjetivo && String(movObjetivo.tipo || '').toUpperCase() === 'VENTA') {
+          const montoQuitado = Number(movObjetivo.monto || 0);
+          setLotes((prev) =>
+            prev.map((l) => {
+              if (l.id !== movObjetivo.lote_id) return l;
+              return {
+                ...l,
+                valor_venta_total: Math.max(0, Number(l.valor_venta_total || 0) - montoQuitado)
+              };
+            })
+          );
+        }
       }
-      setMovimientos((prev) => prev.filter((m) => m.id !== movId));
-      if (db.gastos) await db.gastos.delete(movId).catch(() => {});
-      setMensajeEstado('Movimiento contable eliminado.');
+      setMensajeEstado('Movimiento contable eliminado y totales actualizados.');
     } catch (err) {
       setMensajeEstado(err.message);
     }
@@ -1075,6 +1141,9 @@ export default function App() {
   const seguimientosLoteDetalle = loteDetalle
     ? seguimientos.filter((s) => s.lote_id === loteDetalle.id)
     : [];
+  const ventasLoteDetalle = loteDetalle
+    ? movimientos.filter((m) => m.lote_id === loteDetalle.id)
+    : [];
 
   const precioVentaActual = obtenerPrecioUnitario(ventaProducto.producto_tipo);
   const cantidadVentaNum = Number(ventaProducto.cantidad_producto || 0);
@@ -1092,7 +1161,6 @@ export default function App() {
       (ventaProducto.producto_tipo === 'CARNE' &&
         cantAnimalesCarneNum > dispVentaActual.animalesActuales));
 
-  // Bloquea el valor a pagar ($0) y el botón si sobrepasa lo disponible en el lote
   const valorAPagar = sobrepasaDisponible ? 0 : cantidadVentaNum * precioVentaActual;
 
   return (
@@ -2296,7 +2364,7 @@ export default function App() {
               </button>
             </div>
 
-            <GraficaLote registros={seguimientosLoteDetalle} />
+            <GraficaLote registros={seguimientosLoteDetalle} ventas={ventasLoteDetalle} />
 
             <form
               onSubmit={(e) => handleRegistrarSeguimiento(e, loteDetalle.id)}
