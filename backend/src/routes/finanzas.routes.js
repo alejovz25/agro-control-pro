@@ -90,7 +90,9 @@ router.put('/precios', verificarAcceso(['ADMIN']), async (req, res) => {
     });
   } catch (err) {
     console.error('Error guardando precios de productos:', err);
-    return res.status(500).json({ error: 'Error al guardar precios de productos' });
+    return res.status(500).json({
+      error: err.detail || err.message || 'Error al guardar precios de productos'
+    });
   }
 });
 
