@@ -366,14 +366,21 @@ export default function App() {
           },
           body: JSON.stringify(limpios)
         });
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudieron guardar los precios');
+          throw new Error(data.error || `Error HTTP ${res.status} al guardar precios`);
         }
+        const confirmados = {
+          precio_leche: Number(data.precio_leche ?? limpios.precio_leche),
+          precio_huevo: Number(data.precio_huevo ?? limpios.precio_huevo),
+          precio_carne_kg: Number(data.precio_carne_kg ?? limpios.precio_carne_kg)
+        };
+        setPrecios(confirmados);
+        guardarSeguro('agro_precios_productos', JSON.stringify(confirmados));
       }
-      setMensajeEstado('Precios de Leche, Huevos y Carne actualizados.');
+      setMensajeEstado('Precios de Leche, Huevos y Carne guardados.');
     } catch (err) {
-      setMensajeEstado(err.message);
+      setMensajeEstado(err.message || 'Error al guardar precios de productos');
     }
   };
 
@@ -1214,7 +1221,6 @@ export default function App() {
               </form>
             )}
 
-            {/* Venta de Leche, Huevos y Carne (Operario y Admin) */}
             {!esTecnico && (
               <form
                 onSubmit={handleVenderProducto}
@@ -1626,7 +1632,6 @@ export default function App() {
               )}
             </section>
 
-            {/* Tabla de lotes */}
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h2 className="text-base font-bold text-slate-800">
@@ -1836,7 +1841,9 @@ export default function App() {
                         <strong>{lecheProducida} L</strong> producidos &bull;{' '}
                         <span
                           className={
-                            excedeLeche ? 'text-red-600 font-semibold' : 'text-emerald-700 font-semibold'
+                            excedeLeche
+                              ? 'text-red-600 font-semibold'
+                              : 'text-emerald-700 font-semibold'
                           }
                         >
                           {excedeLeche
