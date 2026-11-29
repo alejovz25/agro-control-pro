@@ -35,6 +35,86 @@ router.get('/seguimientos', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), a
   }
 });
 
+// Eliminar un registro (seguimiento) específico de un lote y revertir su impacto en el lote
+router.delete('/seguimientos/:id', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (req, res) => {
+  const { id } = req.params;
+  let client;
+
+  try {
+    client = await db.connect();
+    await client.query('BEGIN');
+
+    const segRes = await client.query(
+      `SELECT * FROM seguimientos WHERE id = $1 AND empresa_id = $2`,
+      [id, req.usuario.empresa_id]
+    );
+
+    if (segRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Registro del lote no encontrado' });
+    }
+
+    const seg = segRes.rows[0];
+    const esAdmin = req.usuario.rol === 'ADMIN';
+    if (!esAdmin && seg.usuario_id && seg.usuario_id !== req.usuario.id) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Solo el administrador o el autor puede eliminar este registro' });
+    }
+
+    const loteRes = await client.query(
+      `SELECT * FROM lotes WHERE id = $1 AND empresa_id = $2`,
+      [seg.lote_id, req.usuario.empresa_id]
+    );
+
+    let loteActualizado = null;
+    if (loteRes.rows.length > 0) {
+      const lote = loteRes.rows[0];
+      const ing = Number(seg.ingresos_animales || 0);
+      const mort = Number(seg.mortalidad || 0);
+      const cantRevertida = Math.max(
+        0,
+        Number(lote.cantidad_actual ?? lote.cantidad_inicial ?? 0) - ing + mort
+      );
+
+      let nuevoPesoFinal = Number(lote.peso_final_kg || 0);
+      if (seg.tipo_registro === 'PESO_KG' && Number(seg.valor_principal || 0) === nuevoPesoFinal) {
+        const prevPesoRes = await client.query(
+          `SELECT valor_principal
+           FROM seguimientos
+           WHERE lote_id = $1 AND empresa_id = $2 AND tipo_registro = 'PESO_KG' AND id <> $3
+           ORDER BY fecha_registro DESC, creado_en DESC
+           LIMIT 1`,
+          [seg.lote_id, req.usuario.empresa_id, id]
+        );
+        nuevoPesoFinal = prevPesoRes.rows.length > 0 ? Number(prevPesoRes.rows[0].valor_principal || 0) : 0;
+      }
+
+      const updRes = await client.query(
+        `UPDATE lotes
+         SET cantidad_actual = $1, peso_final_kg = $2
+         WHERE id = $3 AND empresa_id = $4
+         RETURNING *`,
+        [cantRevertida, nuevoPesoFinal, seg.lote_id, req.usuario.empresa_id]
+      );
+      loteActualizado = updRes.rows[0];
+    }
+
+    await client.query(
+      `DELETE FROM seguimientos WHERE id = $1 AND empresa_id = $2`,
+      [id, req.usuario.empresa_id]
+    );
+
+    await client.query('COMMIT');
+    return res.json({ ok: true, id, lote: loteActualizado });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Error eliminando registro de lote:', err);
+    return res.status(500).json({ error: 'Error al eliminar el registro del lote' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
 // Borrar toda la información operativa y contable de la empresa (conserva usuarios y empresas)
 router.delete('/reset-datos', verificarAcceso(['ADMIN']), async (req, res) => {
   let client;
