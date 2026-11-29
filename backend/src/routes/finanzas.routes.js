@@ -33,6 +33,16 @@ async function asegurarEsquemaFinanzas(clientOrPool) {
     );
   `);
   await clientOrPool.query(`
+    CREATE TABLE IF NOT EXISTS precios_lotes (
+      lote_id UUID PRIMARY KEY REFERENCES lotes(id) ON DELETE CASCADE,
+      empresa_id UUID NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+      precio_leche NUMERIC(14,2) NOT NULL DEFAULT 0,
+      precio_huevo NUMERIC(14,2) NOT NULL DEFAULT 0,
+      precio_carne_kg NUMERIC(14,2) NOT NULL DEFAULT 0,
+      actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await clientOrPool.query(`
     ALTER TABLE lotes
       ADD COLUMN IF NOT EXISTS carne_aprovechada_kg NUMERIC(14,2) NOT NULL DEFAULT 0;
   `);
@@ -45,7 +55,7 @@ async function asegurarEsquemaFinanzas(clientOrPool) {
   esquemaVerificado = true;
 }
 
-async function obtenerPreciosEmpresa(clientOrPool, empresaId) {
+async function obtenerPreciosGenerales(clientOrPool, empresaId) {
   await asegurarEsquemaFinanzas(clientOrPool);
   const { rows } = await clientOrPool.query(
     `SELECT empresa_id, precio_leche, precio_huevo, precio_carne_kg
@@ -67,6 +77,64 @@ async function obtenerPreciosEmpresa(clientOrPool, empresaId) {
     precio_huevo: 0,
     precio_carne_kg: 0
   };
+}
+
+async function obtenerPreciosLote(clientOrPool, empresaId, loteId) {
+  await asegurarEsquemaFinanzas(clientOrPool);
+  const base = await obtenerPreciosGenerales(clientOrPool, empresaId);
+  if (!loteId) {
+    return { lote_id: null, ...base };
+  }
+
+  const { rows } = await clientOrPool.query(
+    `SELECT lote_id, precio_leche, precio_huevo, precio_carne_kg
+     FROM precios_lotes
+     WHERE lote_id = $1 AND empresa_id = $2`,
+    [loteId, empresaId]
+  );
+
+  if (rows.length > 0) {
+    return {
+      lote_id: loteId,
+      empresa_id: empresaId,
+      precio_leche: Number(rows[0].precio_leche ?? base.precio_leche),
+      precio_huevo: Number(rows[0].precio_huevo ?? base.precio_huevo),
+      precio_carne_kg: Number(rows[0].precio_carne_kg ?? base.precio_carne_kg)
+    };
+  }
+
+  return {
+    lote_id: loteId,
+    ...base
+  };
+}
+
+async function listarPreciosPorLote(clientOrPool, empresaId) {
+  await asegurarEsquemaFinanzas(clientOrPool);
+  const base = await obtenerPreciosGenerales(clientOrPool, empresaId);
+  const { rows } = await clientOrPool.query(
+    `SELECT l.id AS lote_id,
+            l.codigo,
+            l.nombre,
+            l.especie,
+            COALESCE(pl.precio_leche, $2) AS precio_leche,
+            COALESCE(pl.precio_huevo, $3) AS precio_huevo,
+            COALESCE(pl.precio_carne_kg, $4) AS precio_carne_kg
+     FROM lotes l
+     LEFT JOIN precios_lotes pl ON pl.lote_id = l.id AND pl.empresa_id = l.empresa_id
+     WHERE l.empresa_id = $1
+     ORDER BY l.codigo ASC, l.nombre ASC`,
+    [empresaId, base.precio_leche, base.precio_huevo, base.precio_carne_kg]
+  );
+  return rows.map((r) => ({
+    lote_id: r.lote_id,
+    codigo: r.codigo,
+    nombre: r.nombre,
+    especie: r.especie,
+    precio_leche: Number(r.precio_leche || 0),
+    precio_huevo: Number(r.precio_huevo || 0),
+    precio_carne_kg: Number(r.precio_carne_kg || 0)
+  }));
 }
 
 async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, loteRow) {
@@ -115,7 +183,7 @@ async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, lo
 
 async function listarMovimientos(empresaId) {
   const { rows } = await db.query(
-    `SELECT m.*, l.codigo AS lote_codigo, l.nombre AS lote_nombre
+    `SELECT m.*, l.codigo AS lote_codigo, l.nombre AS lote_nombre, l.especie AS lote_especie
      FROM movimientos_contables m
      LEFT JOIN lotes l ON l.id = m.lote_id
      WHERE m.empresa_id = $1
@@ -216,8 +284,14 @@ async function eliminarMovimientoYRevertir(client, empresaId, movId) {
 
 router.get('/precios', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (req, res) => {
   try {
-    const precios = await obtenerPreciosEmpresa(db, req.usuario.empresa_id);
-    return res.json(precios);
+    const [generales, porLote] = await Promise.all([
+      obtenerPreciosGenerales(db, req.usuario.empresa_id),
+      listarPreciosPorLote(db, req.usuario.empresa_id)
+    ]);
+    return res.json({
+      ...generales,
+      por_lote: porLote
+    });
   } catch (err) {
     console.error('Error consultando precios de productos:', err);
     return res.status(500).json({ error: 'Error al consultar precios de productos' });
@@ -225,12 +299,48 @@ router.get('/precios', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async 
 });
 
 router.put('/precios', verificarAcceso(['ADMIN']), async (req, res) => {
+  const loteId = req.body.lote_id ? String(req.body.lote_id).trim() : '';
   const precioLeche = Math.max(0, Number(req.body.precio_leche || 0));
   const precioHuevo = Math.max(0, Number(req.body.precio_huevo || 0));
   const precioCarneKg = Math.max(0, Number(req.body.precio_carne_kg || 0));
 
   try {
     await asegurarEsquemaFinanzas(db);
+
+    if (loteId) {
+      if (!isUuid(loteId)) {
+        return res.status(400).json({ error: 'El identificador del lote no es válido' });
+      }
+      const loteRes = await db.query(
+        `SELECT id, codigo, nombre, especie FROM lotes WHERE id = $1 AND empresa_id = $2`,
+        [loteId, req.usuario.empresa_id]
+      );
+      if (loteRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Lote no encontrado para esta empresa' });
+      }
+
+      const { rows } = await db.query(
+        `INSERT INTO precios_lotes (lote_id, empresa_id, precio_leche, precio_huevo, precio_carne_kg, actualizado_en)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (lote_id) DO UPDATE SET
+           precio_leche = EXCLUDED.precio_leche,
+           precio_huevo = EXCLUDED.precio_huevo,
+           precio_carne_kg = EXCLUDED.precio_carne_kg,
+           actualizado_en = NOW()
+         RETURNING lote_id, precio_leche, precio_huevo, precio_carne_kg`,
+        [loteId, req.usuario.empresa_id, precioLeche, precioHuevo, precioCarneKg]
+      );
+
+      const porLote = await listarPreciosPorLote(db, req.usuario.empresa_id);
+      return res.json({
+        lote_id: loteId,
+        precio_leche: Number(rows[0].precio_leche || 0),
+        precio_huevo: Number(rows[0].precio_huevo || 0),
+        precio_carne_kg: Number(rows[0].precio_carne_kg || 0),
+        por_lote: porLote
+      });
+    }
+
     const { rows } = await db.query(
       `INSERT INTO precios_productos (empresa_id, precio_leche, precio_huevo, precio_carne_kg, actualizado_en)
        VALUES ($1, $2, $3, $4, NOW())
@@ -243,11 +353,13 @@ router.put('/precios', verificarAcceso(['ADMIN']), async (req, res) => {
       [req.usuario.empresa_id, precioLeche, precioHuevo, precioCarneKg]
     );
 
+    const porLote = await listarPreciosPorLote(db, req.usuario.empresa_id);
     return res.json({
       empresa_id: req.usuario.empresa_id,
       precio_leche: Number(rows[0].precio_leche || 0),
       precio_huevo: Number(rows[0].precio_huevo || 0),
-      precio_carne_kg: Number(rows[0].precio_carne_kg || 0)
+      precio_carne_kg: Number(rows[0].precio_carne_kg || 0),
+      por_lote: porLote
     });
   } catch (err) {
     console.error('Error guardando precios de productos:', err);
@@ -378,7 +490,7 @@ router.post(
       client = await db.connect();
       await client.query('BEGIN');
 
-      const precios = await obtenerPreciosEmpresa(client, req.usuario.empresa_id);
+      const precios = await obtenerPreciosLote(client, req.usuario.empresa_id, lote_id || null);
       let precioUnitario = 0;
       if (prodNorm === 'LECHE') precioUnitario = precios.precio_leche;
       if (prodNorm === 'HUEVO') precioUnitario = precios.precio_huevo;
@@ -392,7 +504,7 @@ router.post(
       if (tipoNormalizado === 'VENTA' && prodNorm && precioUnitario <= 0) {
         await client.query('ROLLBACK');
         return res.status(400).json({
-          error: `El administrador aún no ha configurado el precio de venta para ${prodNorm}`
+          error: `El administrador aún no ha configurado el precio de venta para ${prodNorm} en este lote`
         });
       }
 
@@ -594,11 +706,10 @@ router.post('/sync', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) =>
     client = await db.connect();
     await client.query('BEGIN');
 
-    const precios = await obtenerPreciosEmpresa(client, req.usuario.empresa_id);
-
     for (const m of lista) {
       if (!m) continue;
       const movId = m.id && isUuid(m.id) ? m.id : uuidv4();
+      const precios = await obtenerPreciosLote(client, req.usuario.empresa_id, m.lote_id || null);
       const tipoNormalizado = esOperario
         ? 'VENTA'
         : ['GASTO', 'COMPRA', 'VENTA'].includes(String(m.tipo || '').toUpperCase())
