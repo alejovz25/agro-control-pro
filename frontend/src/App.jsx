@@ -496,6 +496,44 @@ export default function App() {
     }
   };
 
+  const handleEliminarRegistroLote = async (seg) => {
+    if (!seg?.id) return;
+    if (!window.confirm('¿Eliminar este registro realizado del lote?')) return;
+
+    try {
+      if (online && token) {
+        const res = await fetch(`${API_URL}/api/lotes/seguimientos/${seg.id}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo eliminar el registro del lote');
+        }
+        await cargarDatosServidor();
+      } else {
+        setSeguimientos((prev) => prev.filter((item) => item.id !== seg.id));
+        if (db.seguimientos) await db.seguimientos.delete(seg.id).catch(() => {});
+
+        const ing = Number(seg.ingresos_animales || 0);
+        const mort = Number(seg.mortalidad || 0);
+        setLotes((prev) =>
+          prev.map((l) => {
+            if (l.id !== seg.lote_id) return l;
+            const cantAct = Number(l.cantidad_actual ?? l.cantidad_inicial ?? 0);
+            return {
+              ...l,
+              cantidad_actual: Math.max(0, cantAct - ing + mort)
+            };
+          })
+        );
+      }
+      setMensajeEstado('Registro del lote eliminado.');
+    } catch (err) {
+      setMensajeEstado(err.message);
+    }
+  };
+
   const handleEliminarMovimiento = async (movId) => {
     if (!esAdmin) return;
     if (!window.confirm('¿Eliminar este movimiento contable?')) return;
@@ -682,7 +720,6 @@ export default function App() {
     return 0;
   };
 
-  // Calcula cuánto producto hay disponible en el lote seleccionado
   const calcularDisponibleLote = useCallback(
     (loteId, prodTipo) => {
       const loteObj = lotes.find((l) => l.id === loteId);
@@ -723,7 +760,6 @@ export default function App() {
         };
       }
 
-      // CARNE: compara contra peso reportado en diario / peso final del lote
       const pesoDiario = segs
         .filter((s) => s.tipo_registro === 'PESO_KG')
         .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
@@ -742,9 +778,7 @@ export default function App() {
     e.preventDefault();
     const targetLoteId = ventaProducto.lote_id || lotes[0]?.id || '';
     if (!targetLoteId) {
-      const msg = 'Selecciona un lote para registrar la venta.';
-      window.alert(msg);
-      setMensajeEstado(msg);
+      setMensajeEstado('Selecciona un lote para registrar la venta.');
       return;
     }
 
@@ -753,15 +787,13 @@ export default function App() {
     const precioUnit = obtenerPrecioUnitario(prodTipo);
 
     if (cantProd <= 0) {
-      const msg = 'Ingresa la cantidad vendida.';
-      window.alert(msg);
-      setMensajeEstado(msg);
+      setMensajeEstado('Ingresa la cantidad vendida.');
       return;
     }
     if (precioUnit <= 0) {
-      const msg = `El administrador no ha configurado el precio de ${prodTipo}. Pídele configurarlo.`;
-      window.alert(msg);
-      setMensajeEstado(msg);
+      setMensajeEstado(
+        `El administrador no ha configurado el precio de ${prodTipo}. Pídele configurarlo.`
+      );
       return;
     }
 
@@ -774,26 +806,10 @@ export default function App() {
     const excedeAnimales = prodTipo === 'CARNE' && cantAnimalesDesc > infoDisp.animalesActuales;
 
     if (excedeCantidad || excedeAnimales) {
-      const unidadTxt = prodTipo === 'LECHE' ? 'L' : prodTipo === 'HUEVO' ? 'und' : 'kg';
-      const detalles = [];
-      if (excedeCantidad) {
-        detalles.push(
-          `Estás intentando vender ${cantProd} ${unidadTxt}, pero el disponible en el lote ${loteObj?.codigo || ''} es ${infoDisp.disponible} ${unidadTxt}.`
-        );
-      }
-      if (excedeAnimales) {
-        detalles.push(
-          `Estás descontando ${cantAnimalesDesc} animal(es), pero el lote solo tiene ${infoDisp.animalesActuales} disponible(s).`
-        );
-      }
-
-      const alertaTexto = `⚠️ ALERTA DE EXISTENCIA EN LOTE:\n${detalles.join('\n')}\n\n¿Deseas continuar de todos modos? (Cancelar para corregir)`;
-      setMensajeEstado(`Alerta: la cantidad a vender excede lo disponible en el lote.`);
-
-      const continuar = window.confirm(alertaTexto);
-      if (!continuar) {
-        return;
-      }
+      setMensajeEstado(
+        `Bloqueado: la cantidad a vender (${cantProd}) supera el disponible en el lote (${infoDisp.disponible}). Reduce la cantidad para habilitar el valor a pagar.`
+      );
+      return;
     }
 
     const montoCalculado = Number((cantProd * precioUnit).toFixed(2));
@@ -917,16 +933,6 @@ export default function App() {
     const pesoFinal = Number(nuevoMov.peso_final_kg || 0);
     const tipoNorm = String(nuevoMov.tipo || 'GASTO').toUpperCase();
     const movId = uuidv4();
-
-    if (tipoNorm === 'VENTA' && loteObj && cantAnimales > 0) {
-      const actuales = Number(loteObj.cantidad_actual ?? loteObj.cantidad_inicial ?? 0);
-      if (cantAnimales > actuales) {
-        const ok = window.confirm(
-          `⚠️ ALERTA:\nVas a descontar ${cantAnimales} animal(es) del lote ${loteObj.codigo}, pero solo tiene ${actuales} disponible(s).\n¿Deseas continuar?`
-        );
-        if (!ok) return;
-      }
-    }
 
     try {
       if (online && token) {
@@ -1072,14 +1078,22 @@ export default function App() {
 
   const precioVentaActual = obtenerPrecioUnitario(ventaProducto.producto_tipo);
   const cantidadVentaNum = Number(ventaProducto.cantidad_producto || 0);
-  const totalVentaCalculado = cantidadVentaNum * precioVentaActual;
+  const cantAnimalesCarneNum = Math.max(1, Number(ventaProducto.cantidad_animales || 1));
 
   const loteVentaIdActivo = ventaProducto.lote_id || lotes[0]?.id || '';
   const dispVentaActual = loteVentaIdActivo
     ? calcularDisponibleLote(loteVentaIdActivo, ventaProducto.producto_tipo)
     : { disponible: 0, producido: 0, vendido: 0, animalesActuales: 0 };
-  const alertaExcesoEnVivo =
-    loteVentaIdActivo && cantidadVentaNum > 0 && cantidadVentaNum > dispVentaActual.disponible;
+
+  const sobrepasaDisponible =
+    Boolean(loteVentaIdActivo) &&
+    cantidadVentaNum > 0 &&
+    (cantidadVentaNum > dispVentaActual.disponible ||
+      (ventaProducto.producto_tipo === 'CARNE' &&
+        cantAnimalesCarneNum > dispVentaActual.animalesActuales));
+
+  // Bloquea el valor a pagar ($0) y el botón si sobrepasa lo disponible en el lote
+  const valorAPagar = sobrepasaDisponible ? 0 : cantidadVentaNum * precioVentaActual;
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800">
@@ -1335,9 +1349,15 @@ export default function App() {
                   <h2 className="text-base font-bold text-emerald-900">
                     Venta de Producto (Leche, Huevos y Carne)
                   </h2>
-                  <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full">
-                    Precio unitario: ${precioVentaActual.toLocaleString()} &bull; Total: $
-                    {totalVentaCalculado.toLocaleString()}
+                  <span
+                    className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+                      sobrepasaDisponible
+                        ? 'bg-red-100 text-red-800'
+                        : 'text-emerald-800 bg-emerald-50'
+                    }`}
+                  >
+                    Precio unitario: ${precioVentaActual.toLocaleString()} &bull; Valor a pagar:{' '}
+                    {sobrepasaDisponible ? 'BLOQUEADO ($0)' : `$${valorAPagar.toLocaleString()}`}
                   </span>
                 </div>
 
@@ -1355,11 +1375,10 @@ export default function App() {
                   </p>
                 )}
 
-                {alertaExcesoEnVivo && (
+                {sobrepasaDisponible && (
                   <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-semibold">
-                    ⚠️ Alerta: la cantidad a vender ({cantidadVentaNum}) excede lo disponible en el
-                    lote ({dispVentaActual.disponible}). Al intentar guardar se mostrará la alerta de
-                    confirmación.
+                    Valor a pagar bloqueado: la cantidad solicitada supera lo disponible en el lote (
+                    {dispVentaActual.disponible}). Ajusta la cantidad para continuar.
                   </div>
                 )}
 
@@ -1494,9 +1513,12 @@ export default function App() {
 
                 <button
                   type="submit"
-                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
+                  disabled={sobrepasaDisponible}
+                  className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-semibold py-2 rounded-lg text-sm"
                 >
-                  Registrar Venta por ${totalVentaCalculado.toLocaleString()}
+                  {sobrepasaDisponible
+                    ? 'Valor a pagar bloqueado (excede disponible)'
+                    : `Registrar Venta por $${valorAPagar.toLocaleString()}`}
                 </button>
               </form>
             )}
@@ -2018,7 +2040,10 @@ export default function App() {
               ) : (
                 <div className="divide-y">
                   {seguimientos.map((s) => (
-                    <div key={s.id} className="py-3 flex flex-col sm:flex-row sm:justify-between gap-1">
+                    <div
+                      key={s.id}
+                      className="py-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2"
+                    >
                       <div>
                         <p className="text-sm font-medium text-slate-900">
                           {s.observaciones || '(Sin anotación escrita)'}
@@ -2035,7 +2060,16 @@ export default function App() {
                           &bull; Por: {s.autor_nombre || 'Equipo'}
                         </p>
                       </div>
-                      <span className="text-xs text-slate-400">{s.fecha_registro}</span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs text-slate-400">{s.fecha_registro}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarRegistroLote(s)}
+                          className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -2372,7 +2406,7 @@ export default function App() {
                 seguimientosLoteDetalle.map((s) => (
                   <div
                     key={s.id}
-                    className="p-2.5 rounded-lg border border-slate-200 text-xs flex justify-between gap-2"
+                    className="p-2.5 rounded-lg border border-slate-200 text-xs flex items-center justify-between gap-2"
                   >
                     <div>
                       <p className="font-semibold text-slate-800">
@@ -2392,6 +2426,13 @@ export default function App() {
                         Por: {s.autor_nombre || 'Equipo'} ({s.fecha_registro})
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleEliminarRegistroLote(s)}
+                      className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shrink-0"
+                    >
+                      Eliminar
+                    </button>
                   </div>
                 ))
               )}
