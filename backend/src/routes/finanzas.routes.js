@@ -69,6 +69,50 @@ async function obtenerPreciosEmpresa(clientOrPool, empresaId) {
   };
 }
 
+async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, loteRow) {
+  const ventasRes = await client.query(
+    `SELECT COALESCE(SUM(cantidad_producto), 0) AS vendido
+     FROM movimientos_contables
+     WHERE empresa_id = $1 AND lote_id = $2 AND tipo = 'VENTA' AND producto_tipo = $3`,
+    [empresaId, loteId, prodTipo]
+  );
+  const vendido = Number(ventasRes.rows[0]?.vendido || 0);
+
+  if (prodTipo === 'LECHE') {
+    const prodRes = await client.query(
+      `SELECT COALESCE(SUM(valor_principal), 0) AS producido
+       FROM seguimientos
+       WHERE empresa_id = $1 AND lote_id = $2 AND tipo_registro = 'LECHE_LITROS'`,
+      [empresaId, loteId]
+    );
+    const producido = Number(prodRes.rows[0]?.producido || 0);
+    return Math.max(0, producido - vendido);
+  }
+
+  if (prodTipo === 'HUEVO') {
+    const prodRes = await client.query(
+      `SELECT COALESCE(SUM(valor_principal), 0) AS producido
+       FROM seguimientos
+       WHERE empresa_id = $1 AND lote_id = $2 AND tipo_registro = 'HUEVOS'`,
+      [empresaId, loteId]
+    );
+    const producido = Number(prodRes.rows[0]?.producido || 0);
+    return Math.max(0, producido - vendido);
+  }
+
+  const pesoRes = await client.query(
+    `SELECT COALESCE(SUM(valor_principal), 0) AS peso_diario
+     FROM seguimientos
+     WHERE empresa_id = $1 AND lote_id = $2 AND tipo_registro = 'PESO_KG'`,
+    [empresaId, loteId]
+  );
+  const basePeso = Math.max(
+    Number(pesoRes.rows[0]?.peso_diario || 0),
+    Number(loteRow?.peso_final_kg || 0)
+  );
+  return Math.max(0, basePeso - vendido);
+}
+
 async function listarMovimientos(empresaId) {
   const { rows } = await db.query(
     `SELECT m.*, l.codigo AS lote_codigo, l.nombre AS lote_nombre
@@ -250,18 +294,6 @@ router.post(
         return res.status(400).json({ error: 'Descripción y monto son obligatorios' });
       }
 
-      const movId = id && isUuid(id) ? id : uuidv4();
-      const urlFactura = req.file ? `/uploads/${req.file.filename}` : null;
-      const fechaMov = fecha || new Date().toISOString().slice(0, 10);
-      const descFinal = String(
-        descripcion ||
-          (prodNorm
-            ? `Venta de ${cantProd} ${
-                prodNorm === 'LECHE' ? 'litros de leche' : prodNorm === 'HUEVO' ? 'huevos' : 'kg de carne'
-              }`
-            : 'Movimiento')
-      ).trim();
-
       let loteActualizado = null;
       let loteCodigo = '';
       if (lote_id) {
@@ -272,6 +304,23 @@ router.post(
         if (loteRes.rows.length > 0) {
           const lote = loteRes.rows[0];
           loteCodigo = lote.codigo || '';
+
+          if (tipoNormalizado === 'VENTA' && prodNorm && cantProd > 0) {
+            const disponible = await calcularDisponibleBackend(
+              client,
+              req.usuario.empresa_id,
+              lote_id,
+              prodNorm,
+              lote
+            );
+            if (cantProd > disponible) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                error: `La cantidad a vender (${cantProd}) excede lo disponible en el lote (${disponible}).`
+              });
+            }
+          }
+
           let nuevaCant = Number(lote.cantidad_actual ?? lote.cantidad_inicial ?? 0);
           let nuevaVenta = Number(lote.valor_venta_total || 0);
           let nuevaCompra = Number(lote.costo_compra_total || 0);
@@ -320,6 +369,18 @@ router.post(
           loteActualizado = updRes.rows[0];
         }
       }
+
+      const movId = id && isUuid(id) ? id : uuidv4();
+      const urlFactura = req.file ? `/uploads/${req.file.filename}` : null;
+      const fechaMov = fecha || new Date().toISOString().slice(0, 10);
+      const descFinal = String(
+        descripcion ||
+          (prodNorm
+            ? `Venta de ${cantProd} ${
+                prodNorm === 'LECHE' ? 'litros de leche' : prodNorm === 'HUEVO' ? 'huevos' : 'kg de carne'
+              }`
+            : 'Movimiento')
+      ).trim();
 
       const catFinal =
         categoria ||
