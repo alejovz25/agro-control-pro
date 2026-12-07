@@ -88,9 +88,11 @@ async function asegurarEsquemaFinanzas(clientOrPool) {
   await clientOrPool.query(`
     ALTER TABLE movimientos_contables
       ADD COLUMN IF NOT EXISTS producto_tipo VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS derivado_id UUID,
       ADD COLUMN IF NOT EXISTS cantidad_producto NUMERIC(14,2) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS precio_unitario NUMERIC(14,2) NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS productos_detectados JSONB DEFAULT '[]'::jsonb;
+      ADD COLUMN IF NOT EXISTS productos_detectados JSONB DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS items_factura JSONB DEFAULT '[]'::jsonb;
   `);
 
   esquemaVerificado = true;
@@ -103,9 +105,9 @@ function analizarTextoFactura(textoEntrada = '', nombreArchivo = '') {
   let tipoGasto = 'INSUMOS';
   if (lower.includes('concentrado') || lower.includes('alimento') || lower.includes('maiz') || lower.includes('silo')) {
     tipoGasto = 'ALIMENTO';
-  } else if (lower.includes('vacuna') || lower.includes('medic') || lower.includes('veterin') || lower.includes('sanidad') || lower.includes('ivermectina')) {
+  } else if (lower.includes('vacuna') || lower.includes('medic') || lower.includes('veterin') || lower.includes('sanidad')) {
     tipoGasto = 'SANIDAD';
-  } else if (lower.includes('lote') || lower.includes('ganado') || lower.includes('novillo') || lower.includes('gallina') || lower.includes('cerdo')) {
+  } else if (lower.includes('lote') || lower.includes('ganado') || lower.includes('gallina') || lower.includes('cerdo')) {
     tipoGasto = 'COMPRA_LOTE';
   } else if (lower.includes('leche') || lower.includes('huevo') || lower.includes('carne') || lower.includes('queso')) {
     tipoGasto = 'COMPRA_PRODUCTO';
@@ -123,8 +125,7 @@ function analizarTextoFactura(textoEntrada = '', nombreArchivo = '') {
     const regexNumeros = /\$?\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/g;
     let matchNum;
     while ((matchNum = regexNumeros.exec(combinado)) !== null) {
-      const raw = matchNum[1];
-      const limpio = Number(raw.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+      const limpio = Number(String(matchNum[1]).replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
       if (Number.isFinite(limpio) && limpio >= 100) candidatosMonto.push(limpio);
     }
   }
@@ -145,13 +146,12 @@ function analizarTextoFactura(textoEntrada = '', nombreArchivo = '') {
   for (const item of catalogoProductos) {
     if (lower.includes(item.clave)) {
       const cantMatch = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(?:${item.clave}|${item.unidad})`, 'i').exec(combinado);
-      const cantidad = cantMatch
-        ? Number(String(cantMatch[1]).replace(',', '.')) || 1
-        : 1;
+      const cantidad = cantMatch ? Number(String(cantMatch[1]).replace(',', '.')) || 1 : 1;
       productosDetectados.push({
         producto: item.nombre,
         cantidad,
-        unidad: item.unidad
+        unidad: item.unidad,
+        precio_unitario: 0
       });
     }
   }
@@ -159,11 +159,7 @@ function analizarTextoFactura(textoEntrada = '', nombreArchivo = '') {
   return {
     monto_detectado: montoDetectado,
     tipo_gasto: tipoGasto,
-    productos_detectados: productosDetectados,
-    resumen:
-      productosDetectados.length > 0
-        ? `Detectados: ${productosDetectados.map((p) => `${p.cantidad} ${p.unidad} de ${p.producto}`).join(', ')}`
-        : `Factura clasificada como ${tipoGasto}`
+    productos_detectados: productosDetectados
   };
 }
 
@@ -250,7 +246,7 @@ async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, lo
   const ventasRes = await client.query(
     `SELECT COALESCE(SUM(cantidad_producto), 0) AS vendido
      FROM movimientos_contables
-     WHERE empresa_id = $1 AND lote_id = $2 AND tipo = 'VENTA' AND producto_tipo = $3`,
+     WHERE empresa_id = $1 AND lote_id = $2 AND UPPER(tipo) = 'VENTA' AND UPPER(producto_tipo) = $3`,
     [empresaId, loteId, prodTipo]
   );
   const vendido = Number(ventasRes.rows[0]?.vendido || 0);
@@ -259,7 +255,7 @@ async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, lo
     const prodRes = await client.query(
       `SELECT COALESCE(SUM(valor_principal), 0) AS producido
        FROM seguimientos
-       WHERE empresa_id = $1 AND lote_id = $2 AND tipo_registro = 'LECHE_LITROS'`,
+       WHERE empresa_id = $1 AND lote_id = $2 AND UPPER(tipo_registro) IN ('LECHE_LITROS', 'LECHE')`,
       [empresaId, loteId]
     );
     const producido = Number(prodRes.rows[0]?.producido || 0);
@@ -270,7 +266,7 @@ async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, lo
     const prodRes = await client.query(
       `SELECT COALESCE(SUM(valor_principal), 0) AS producido
        FROM seguimientos
-       WHERE empresa_id = $1 AND lote_id = $2 AND tipo_registro = 'HUEVOS'`,
+       WHERE empresa_id = $1 AND lote_id = $2 AND UPPER(tipo_registro) IN ('HUEVOS', 'HUEVO')`,
       [empresaId, loteId]
     );
     const producido = Number(prodRes.rows[0]?.producido || 0);
@@ -280,7 +276,7 @@ async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, lo
   const pesoRes = await client.query(
     `SELECT COALESCE(SUM(valor_principal), 0) AS peso_diario
      FROM seguimientos
-     WHERE empresa_id = $1 AND lote_id = $2 AND tipo_registro = 'PESO_KG'`,
+     WHERE empresa_id = $1 AND lote_id = $2 AND UPPER(tipo_registro) IN ('PESO_KG', 'CARNE_KG', 'CARNE')`,
     [empresaId, loteId]
   );
   const basePeso = Math.max(
@@ -376,6 +372,15 @@ async function eliminarMovimientoYRevertir(client, empresaId, movId) {
     }
   }
 
+  if (String(mov.tipo || '').toUpperCase() === 'VENTA' && String(mov.producto_tipo || '').toUpperCase() === 'DERIVADO' && mov.derivado_id && isUuid(mov.derivado_id)) {
+    await client.query(
+      `UPDATE productos_derivados
+       SET cantidad_derivada = cantidad_derivada + $1
+       WHERE id = $2 AND empresa_id = $3`,
+      [Number(mov.cantidad_producto || 0), mov.derivado_id, empresaId]
+    );
+  }
+
   await client.query(
     `DELETE FROM movimientos_contables WHERE id = $1 AND empresa_id = $2`,
     [movId, empresaId]
@@ -384,7 +389,6 @@ async function eliminarMovimientoYRevertir(client, empresaId, movId) {
   return { eliminado: true, lote: loteActualizado };
 }
 
-// Analizador automático de facturas al cargar archivo/texto
 router.post(
   '/analizar-factura',
   verificarAcceso(['ADMIN', 'OPERARIO']),
@@ -408,7 +412,6 @@ router.post(
   }
 );
 
-// Cuentas temporales: listar, crear y eliminar
 router.get('/cuentas-temporales', verificarAcceso(['ADMIN']), async (req, res) => {
   try {
     await asegurarEsquemaFinanzas(db);
@@ -444,8 +447,7 @@ router.post('/cuentas-temporales', verificarAcceso(['ADMIN']), async (req, res) 
   try {
     await asegurarEsquemaFinanzas(db);
     const id = uuidv4();
-    const ahora = new Date();
-    const vence = new Date(ahora);
+    const vence = new Date();
     if (duracionTipo === 'MESES') {
       vence.setMonth(vence.getMonth() + duracionCantidad);
     } else {
@@ -458,17 +460,7 @@ router.post('/cuentas-temporales', verificarAcceso(['ADMIN']), async (req, res) 
       )
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9)
       RETURNING id, nombre, email, rol, duracion_tipo, duracion_cantidad, vence_en, activa, creado_en`,
-      [
-        id,
-        req.usuario.empresa_id,
-        nombre,
-        email,
-        rol,
-        duracionTipo,
-        duracionCantidad,
-        vence.toISOString(),
-        req.usuario.id
-      ]
+      [id, req.usuario.empresa_id, nombre, email, rol, duracionTipo, duracionCantidad, vence.toISOString(), req.usuario.id]
     );
 
     return res.status(201).json(rows[0]);
@@ -495,7 +487,6 @@ router.delete('/cuentas-temporales/:id', verificarAcceso(['ADMIN']), async (req,
   }
 });
 
-// Productos derivados
 router.get('/derivados', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (req, res) => {
   try {
     await asegurarEsquemaFinanzas(db);
@@ -515,7 +506,7 @@ router.get('/derivados', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), asyn
 });
 
 router.post('/derivados', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) => {
-  const loteOrigenId = req.body.lote_origen_id || null;
+  const loteOrigenId = req.body.lote_origen_id && isUuid(req.body.lote_origen_id) ? req.body.lote_origen_id : null;
   const insumoBase = String(req.body.insumo_base || 'LECHE').toUpperCase();
   const cantidadInsumo = Math.max(0.01, Number(req.body.cantidad_insumo || 0));
   const nombreDerivado = String(req.body.nombre_derivado || '').trim();
@@ -525,7 +516,7 @@ router.post('/derivados', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, re
   const fecha = req.body.fecha || new Date().toISOString().slice(0, 10);
 
   if (!nombreDerivado) {
-    return res.status(400).json({ error: 'Indica el nombre del producto derivado (ej. Queso, Yogur)' });
+    return res.status(400).json({ error: 'Indica el nombre del producto derivado' });
   }
 
   let client;
@@ -534,7 +525,7 @@ router.post('/derivados', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, re
     await client.query('BEGIN');
     await asegurarEsquemaFinanzas(client);
 
-    const id = uuidv4();
+    const id = req.body.id && isUuid(req.body.id) ? req.body.id : uuidv4();
     const { rows } = await client.query(
       `INSERT INTO productos_derivados (
         id, empresa_id, lote_origen_id, insumo_base, cantidad_insumo,
@@ -542,19 +533,7 @@ router.post('/derivados', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, re
       )
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
       RETURNING *`,
-      [
-        id,
-        req.usuario.empresa_id,
-        loteOrigenId,
-        insumoBase,
-        cantidadInsumo,
-        nombreDerivado,
-        cantidadDerivada,
-        unidad,
-        precioUnitario,
-        fecha,
-        req.usuario.id
-      ]
+      [id, req.usuario.empresa_id, loteOrigenId, insumoBase, cantidadInsumo, nombreDerivado, cantidadDerivada, unidad, precioUnitario, fecha, req.usuario.id]
     );
 
     if (loteOrigenId) {
@@ -595,10 +574,7 @@ router.get('/precios', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async 
       obtenerPreciosGenerales(db, req.usuario.empresa_id),
       listarPreciosPorLote(db, req.usuario.empresa_id)
     ]);
-    return res.json({
-      ...generales,
-      por_lote: porLote
-    });
+    return res.json({ ...generales, por_lote: porLote });
   } catch (err) {
     console.error('Error consultando precios de productos:', err);
     return res.status(500).json({ error: 'Error al consultar precios de productos' });
@@ -618,14 +594,6 @@ router.put('/precios', verificarAcceso(['ADMIN']), async (req, res) => {
       if (!isUuid(loteId)) {
         return res.status(400).json({ error: 'El identificador del lote no es válido' });
       }
-      const loteRes = await db.query(
-        `SELECT id, codigo, nombre, especie FROM lotes WHERE id = $1 AND empresa_id = $2`,
-        [loteId, req.usuario.empresa_id]
-      );
-      if (loteRes.rows.length === 0) {
-        return res.status(404).json({ error: 'Lote no encontrado para esta empresa' });
-      }
-
       const { rows } = await db.query(
         `INSERT INTO precios_lotes (lote_id, empresa_id, precio_leche, precio_huevo, precio_carne_kg, actualizado_en)
          VALUES ($1, $2, $3, $4, $5, NOW())
@@ -670,9 +638,7 @@ router.put('/precios', verificarAcceso(['ADMIN']), async (req, res) => {
     });
   } catch (err) {
     console.error('Error guardando precios de productos:', err);
-    return res.status(500).json({
-      error: err.detail || err.message || 'Error al guardar precios de productos'
-    });
+    return res.status(500).json({ error: err.detail || err.message || 'Error al guardar precios' });
   }
 });
 
@@ -701,16 +667,9 @@ router.delete('/movimientos/:id', verificarAcceso(['ADMIN']), async (req, res) =
   try {
     client = await db.connect();
     await client.query('BEGIN');
-    const resultado = await eliminarMovimientoYRevertir(
-      client,
-      req.usuario.empresa_id,
-      req.params.id
-    );
+    const resultado = await eliminarMovimientoYRevertir(client, req.usuario.empresa_id, req.params.id);
     await client.query('COMMIT');
-
-    if (!resultado.eliminado) {
-      return res.status(404).json({ error: 'Movimiento contable no encontrado' });
-    }
+    if (!resultado.eliminado) return res.status(404).json({ error: 'Movimiento no encontrado' });
     return res.json({ ok: true, id: req.params.id, lote: resultado.lote });
   } catch (err) {
     if (client) await client.query('ROLLBACK').catch(() => {});
@@ -726,16 +685,9 @@ router.delete('/gastos/:id', verificarAcceso(['ADMIN']), async (req, res) => {
   try {
     client = await db.connect();
     await client.query('BEGIN');
-    const resultado = await eliminarMovimientoYRevertir(
-      client,
-      req.usuario.empresa_id,
-      req.params.id
-    );
+    const resultado = await eliminarMovimientoYRevertir(client, req.usuario.empresa_id, req.params.id);
     await client.query('COMMIT');
-
-    if (!resultado.eliminado) {
-      return res.status(404).json({ error: 'Movimiento contable no encontrado' });
-    }
+    if (!resultado.eliminado) return res.status(404).json({ error: 'Movimiento no encontrado' });
     return res.json({ ok: true, id: req.params.id, lote: resultado.lote });
   } catch (err) {
     if (client) await client.query('ROLLBACK').catch(() => {});
@@ -755,6 +707,7 @@ router.post(
     const {
       id,
       lote_id,
+      derivado_id,
       tipo = 'GASTO',
       producto_tipo,
       cantidad_producto = 0,
@@ -764,7 +717,8 @@ router.post(
       peso_final_kg = 0,
       monto,
       fecha,
-      productos_detectados
+      productos_detectados,
+      items_factura
     } = req.body;
 
     const tipoNormalizado = esOperario
@@ -773,14 +727,16 @@ router.post(
         ? String(tipo).toUpperCase()
         : 'GASTO';
 
-    const prodNorm = ['LECHE', 'HUEVO', 'CARNE'].includes(String(producto_tipo || '').toUpperCase())
+    const prodNorm = ['LECHE', 'HUEVO', 'CARNE', 'DERIVADO'].includes(
+      String(producto_tipo || '').toUpperCase()
+    )
       ? String(producto_tipo).toUpperCase()
       : null;
 
     if (esOperario && !prodNorm) {
       return res
         .status(400)
-        .json({ error: 'El operario debe seleccionar el producto a vender (LECHE, HUEVO o CARNE)' });
+        .json({ error: 'El operario debe seleccionar el producto a vender (LECHE, HUEVO, CARNE o DERIVADO)' });
     }
 
     const cantProd = Math.max(0, Number(cantidad_producto || 0));
@@ -788,10 +744,7 @@ router.post(
       0,
       Number(cantidad_animales || (tipoNormalizado === 'VENTA' && prodNorm === 'CARNE' ? 1 : 0))
     );
-    const pesoFinal = Math.max(
-      0,
-      Number(peso_final_kg || (prodNorm === 'CARNE' ? cantProd : 0))
-    );
+    const pesoFinal = Math.max(0, Number(peso_final_kg || (prodNorm === 'CARNE' ? cantProd : 0)));
 
     let client;
     try {
@@ -799,22 +752,55 @@ router.post(
       await client.query('BEGIN');
       await asegurarEsquemaFinanzas(client);
 
-      const precios = await obtenerPreciosLote(client, req.usuario.empresa_id, lote_id || null);
       let precioUnitario = 0;
-      if (prodNorm === 'LECHE') precioUnitario = precios.precio_leche;
-      if (prodNorm === 'HUEVO') precioUnitario = precios.precio_huevo;
-      if (prodNorm === 'CARNE') precioUnitario = precios.precio_carne_kg;
+      let montoCalculado = Number(monto || 0);
 
-      const montoCalculado =
-        tipoNormalizado === 'VENTA' && prodNorm
-          ? Number((cantProd * precioUnitario).toFixed(2))
-          : Number(monto || 0);
+      if (tipoNormalizado === 'VENTA' && prodNorm === 'DERIVADO') {
+        if (!derivado_id || !isUuid(derivado_id)) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'Selecciona el producto derivado a vender' });
+        }
+        const derRes = await client.query(
+          `SELECT * FROM productos_derivados WHERE id = $1 AND empresa_id = $2`,
+          [derivado_id, req.usuario.empresa_id]
+        );
+        if (derRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ error: 'Producto derivado no encontrado' });
+        }
+        const der = derRes.rows[0];
+        const dispDer = Number(der.cantidad_derivada || 0);
+        if (cantProd <= 0 || cantProd > dispDer) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            error: `Cantidad inválida o superior al disponible del derivado (${dispDer} ${der.unidad})`
+          });
+        }
+        precioUnitario = Number(der.precio_unitario || 0);
+        if (precioUnitario <= 0) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'El producto derivado no tiene precio unitario configurado' });
+        }
+        montoCalculado = Number((cantProd * precioUnitario).toFixed(2));
+        await client.query(
+          `UPDATE productos_derivados
+           SET cantidad_derivada = GREATEST(0, cantidad_derivada - $1)
+           WHERE id = $2 AND empresa_id = $3`,
+          [cantProd, derivado_id, req.usuario.empresa_id]
+        );
+      } else if (tipoNormalizado === 'VENTA' && prodNorm) {
+        const precios = await obtenerPreciosLote(client, req.usuario.empresa_id, lote_id || null);
+        if (prodNorm === 'LECHE') precioUnitario = precios.precio_leche;
+        if (prodNorm === 'HUEVO') precioUnitario = precios.precio_huevo;
+        if (prodNorm === 'CARNE') precioUnitario = precios.precio_carne_kg;
 
-      if (tipoNormalizado === 'VENTA' && prodNorm && precioUnitario <= 0) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({
-          error: `El administrador aún no ha configurado el precio de venta para ${prodNorm} en este lote`
-        });
+        if (precioUnitario <= 0) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            error: `El administrador aún no ha configurado el precio de venta para ${prodNorm} en este lote`
+          });
+        }
+        montoCalculado = Number((cantProd * precioUnitario).toFixed(2));
       }
 
       if (!prodNorm && (!descripcion || monto === undefined || monto === '')) {
@@ -824,7 +810,7 @@ router.post(
 
       let loteActualizado = null;
       let loteCodigo = '';
-      if (lote_id) {
+      if (lote_id && isUuid(lote_id)) {
         const loteRes = await client.query(
           `SELECT * FROM lotes WHERE id = $1 AND empresa_id = $2`,
           [lote_id, req.usuario.empresa_id]
@@ -833,7 +819,7 @@ router.post(
           const lote = loteRes.rows[0];
           loteCodigo = lote.codigo || '';
 
-          if (tipoNormalizado === 'VENTA' && prodNorm && cantProd > 0) {
+          if (tipoNormalizado === 'VENTA' && prodNorm && prodNorm !== 'DERIVADO' && cantProd > 0) {
             const disponible = await calcularDisponibleBackend(
               client,
               req.usuario.empresa_id,
@@ -869,9 +855,7 @@ router.post(
               nuevoPesoFin = pesoFinal;
             }
           } else if (tipoNormalizado === 'COMPRA') {
-            if (cantAnimales > 0) {
-              nuevaCant = nuevaCant + cantAnimales;
-            }
+            if (cantAnimales > 0) nuevaCant = nuevaCant + cantAnimales;
             nuevaCompra += montoCalculado;
           }
 
@@ -890,49 +874,38 @@ router.post(
         }
       }
 
-      let listaProdDetectados = [];
-      if (productos_detectados) {
+      const parseJsonArr = (val) => {
+        if (!val) return [];
+        if (Array.isArray(val)) return val;
         try {
-          listaProdDetectados =
-            typeof productos_detectados === 'string'
-              ? JSON.parse(productos_detectados)
-              : productos_detectados;
+          const parsed = JSON.parse(val);
+          return Array.isArray(parsed) ? parsed : [];
         } catch {
-          listaProdDetectados = [];
+          return [];
         }
-      }
+      };
+
+      const listaProdDetectados = parseJsonArr(productos_detectados);
+      const listaItemsFactura = parseJsonArr(items_factura);
 
       const movId = id && isUuid(id) ? id : uuidv4();
       const urlFactura = req.file ? `/uploads/${req.file.filename}` : null;
       const fechaMov = fecha || new Date().toISOString().slice(0, 10);
-      const descFinal = String(
-        descripcion ||
-          (prodNorm
-            ? `Venta de ${cantProd} ${
-                prodNorm === 'LECHE' ? 'litros de leche' : prodNorm === 'HUEVO' ? 'huevos' : 'kg de carne'
-              }`
-            : 'Movimiento')
-      ).trim();
-
-      const catFinal =
-        categoria ||
-        (prodNorm
-          ? `VENTA_${prodNorm}`
-          : tipoNormalizado === 'VENTA'
-            ? 'VENTA_ANIMAL'
-            : tipoNormalizado);
+      const descFinal = String(descripcion || 'Movimiento').trim();
+      const catFinal = categoria || (prodNorm ? `VENTA_${prodNorm}` : tipoNormalizado);
 
       const { rows } = await client.query(
         `INSERT INTO movimientos_contables (
-          id, empresa_id, lote_id, tipo, categoria, producto_tipo, cantidad_producto,
+          id, empresa_id, lote_id, derivado_id, tipo, categoria, producto_tipo, cantidad_producto,
           precio_unitario, descripcion, cantidad_animales, peso_final_kg, monto,
-          url_factura, fecha, creado_por, productos_detectados
+          url_factura, fecha, creado_por, productos_detectados, items_factura
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18::jsonb)
         ON CONFLICT (id) DO UPDATE SET
           tipo = EXCLUDED.tipo,
           categoria = EXCLUDED.categoria,
           producto_tipo = EXCLUDED.producto_tipo,
+          derivado_id = EXCLUDED.derivado_id,
           cantidad_producto = EXCLUDED.cantidad_producto,
           precio_unitario = EXCLUDED.precio_unitario,
           descripcion = EXCLUDED.descripcion,
@@ -940,12 +913,14 @@ router.post(
           peso_final_kg = EXCLUDED.peso_final_kg,
           monto = EXCLUDED.monto,
           fecha = EXCLUDED.fecha,
-          productos_detectados = EXCLUDED.productos_detectados
+          productos_detectados = EXCLUDED.productos_detectados,
+          items_factura = EXCLUDED.items_factura
         RETURNING *`,
         [
           movId,
           req.usuario.empresa_id,
-          lote_id || null,
+          lote_id && isUuid(lote_id) ? lote_id : null,
+          derivado_id && isUuid(derivado_id) ? derivado_id : null,
           tipoNormalizado,
           catFinal,
           prodNorm,
@@ -958,18 +933,12 @@ router.post(
           urlFactura,
           fechaMov,
           req.usuario.id,
-          JSON.stringify(Array.isArray(listaProdDetectados) ? listaProdDetectados : [])
+          JSON.stringify(listaProdDetectados),
+          JSON.stringify(listaItemsFactura)
         ]
       );
 
-      if (tipoNormalizado === 'VENTA' && lote_id) {
-        const notaVenta =
-          prodNorm === 'CARNE'
-            ? `Venta de carne: ${cantProd} kg aprovechados (Peso final lote: ${pesoFinal} kg, Animales descontados: ${cantAnimales > 0 ? cantAnimales : 1}) por $${montoCalculado.toLocaleString()} - ${descFinal}`
-            : prodNorm
-              ? `Venta de ${cantProd} ${prodNorm === 'LECHE' ? 'L de leche' : 'huevos'} a $${precioUnitario.toLocaleString()} c/u = $${montoCalculado.toLocaleString()} - ${descFinal}`
-              : `Venta de ${cantAnimales} animal(es) por $${montoCalculado.toLocaleString()} - ${descFinal}`;
-
+      if (tipoNormalizado === 'VENTA' && lote_id && isUuid(lote_id)) {
         await client.query(
           `INSERT INTO seguimientos (
             id, empresa_id, lote_id, usuario_id, autor_nombre, tipo_registro,
@@ -986,7 +955,7 @@ router.post(
             prodNorm ? `VENTA_${prodNorm}` : 'VENTA_ANIMAL',
             prodNorm ? cantProd : pesoFinal > 0 ? pesoFinal : montoCalculado,
             prodNorm === 'CARNE' ? -(cantAnimales > 0 ? cantAnimales : 1) : 0,
-            notaVenta,
+            `${descFinal} ($${montoCalculado.toLocaleString()})`,
             fechaMov
           ]
         );
@@ -1002,9 +971,7 @@ router.post(
     } catch (err) {
       if (client) await client.query('ROLLBACK').catch(() => {});
       console.error('Error registrando movimiento:', err);
-      return res.status(500).json({
-        error: err.detail || err.message || 'Error al registrar movimiento financiero'
-      });
+      return res.status(500).json({ error: err.detail || err.message || 'Error al registrar movimiento' });
     } finally {
       if (client) client.release();
     }
@@ -1024,93 +991,46 @@ router.post('/sync', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) =>
     for (const m of lista) {
       if (!m) continue;
       const movId = m.id && isUuid(m.id) ? m.id : uuidv4();
-      const precios = await obtenerPreciosLote(client, req.usuario.empresa_id, m.lote_id || null);
       const tipoNormalizado = esOperario
         ? 'VENTA'
         : ['GASTO', 'COMPRA', 'VENTA'].includes(String(m.tipo || '').toUpperCase())
           ? String(m.tipo).toUpperCase()
           : 'GASTO';
-      const prodNorm = ['LECHE', 'HUEVO', 'CARNE'].includes(
+      const prodNorm = ['LECHE', 'HUEVO', 'CARNE', 'DERIVADO'].includes(
         String(m.producto_tipo || '').toUpperCase()
       )
         ? String(m.producto_tipo).toUpperCase()
         : null;
       const cantProd = Math.max(0, Number(m.cantidad_producto || 0));
-      const precioUnitario =
-        prodNorm === 'LECHE'
-          ? precios.precio_leche
-          : prodNorm === 'HUEVO'
-            ? precios.precio_huevo
-            : prodNorm === 'CARNE'
-              ? precios.precio_carne_kg
-              : Number(m.precio_unitario || 0);
-      const montoNum =
-        tipoNormalizado === 'VENTA' && prodNorm && precioUnitario > 0
-          ? Number((cantProd * precioUnitario).toFixed(2))
-          : Number(m.monto || 0);
-      const cantAnimales = Math.max(0, Number(m.cantidad_animales || 0));
-      const pesoFinal = Math.max(
-        0,
-        Number(m.peso_final_kg || (prodNorm === 'CARNE' ? cantProd : 0))
-      );
+      const montoNum = Number(m.monto || 0);
 
       await client.query(
         `INSERT INTO movimientos_contables (
-          id, empresa_id, lote_id, tipo, categoria, producto_tipo, cantidad_producto,
+          id, empresa_id, lote_id, derivado_id, tipo, categoria, producto_tipo, cantidad_producto,
           precio_unitario, descripcion, cantidad_animales, peso_final_kg, monto,
           url_factura, fecha, creado_por
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
         ON CONFLICT (id) DO NOTHING`,
         [
           movId,
           req.usuario.empresa_id,
-          m.lote_id || null,
+          m.lote_id && isUuid(m.lote_id) ? m.lote_id : null,
+          m.derivado_id && isUuid(m.derivado_id) ? m.derivado_id : null,
           tipoNormalizado,
-          m.categoria || (prodNorm ? `VENTA_${prodNorm}` : 'GENERAL'),
+          m.categoria || 'GENERAL',
           prodNorm,
           cantProd,
-          precioUnitario,
+          Number(m.precio_unitario || 0),
           String(m.descripcion || 'Movimiento offline').trim(),
-          cantAnimales,
-          pesoFinal,
+          Math.max(0, Number(m.cantidad_animales || 0)),
+          Math.max(0, Number(m.peso_final_kg || 0)),
           montoNum,
           m.url_factura || null,
           m.fecha || new Date().toISOString().slice(0, 10),
           req.usuario.id
         ]
       );
-
-      if (m.lote_id && tipoNormalizado === 'VENTA') {
-        if (prodNorm === 'CARNE') {
-          const descAnim = cantAnimales > 0 ? cantAnimales : 1;
-          await client.query(
-            `UPDATE lotes
-             SET cantidad_actual = GREATEST(0, COALESCE(cantidad_actual, cantidad_inicial) - $1),
-                 valor_venta_total = COALESCE(valor_venta_total, 0) + $2,
-                 carne_aprovechada_kg = COALESCE(carne_aprovechada_kg, 0) + $3,
-                 peso_final_kg = CASE WHEN $4 > 0 THEN $4 ELSE peso_final_kg END
-             WHERE id = $5 AND empresa_id = $6`,
-            [descAnim, montoNum, cantProd, pesoFinal, m.lote_id, req.usuario.empresa_id]
-          );
-        } else if (!prodNorm) {
-          await client.query(
-            `UPDATE lotes
-             SET cantidad_actual = GREATEST(0, COALESCE(cantidad_actual, cantidad_inicial) - $1),
-                 valor_venta_total = COALESCE(valor_venta_total, 0) + $2,
-                 peso_final_kg = CASE WHEN $3 > 0 THEN $3 ELSE peso_final_kg END
-             WHERE id = $4 AND empresa_id = $5`,
-            [cantAnimales, montoNum, pesoFinal, m.lote_id, req.usuario.empresa_id]
-          );
-        } else {
-          await client.query(
-            `UPDATE lotes
-             SET valor_venta_total = COALESCE(valor_venta_total, 0) + $1
-             WHERE id = $2 AND empresa_id = $3`,
-            [montoNum, m.lote_id, req.usuario.empresa_id]
-          );
-        }
-      }
     }
 
     await client.query('COMMIT');
