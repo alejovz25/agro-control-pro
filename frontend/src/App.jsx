@@ -142,7 +142,7 @@ function GraficaLote({ registros = [], ventas = [] }) {
     }
 
     for (const v of ventas) {
-      if (String(v.tipo || '').toUpperCase() !== 'VENTA') continue;
+      if (!['VENTA', 'FACTURA'].includes(String(v.tipo || '').toUpperCase())) continue;
       const dia = asegurarDia(v.fecha);
       const cantVendida =
         Number(v.cantidad_producto || 0) > 0
@@ -261,7 +261,6 @@ export default function App() {
   });
 
   const [online, setOnline] = useState(() => navigator.onLine);
-  // Pestañas didácticas: 'control_lotes' (Control Diario + Creación de Lote), 'ventas' (Exclusiva de Ventas), 'derivados', 'reportes', 'finanzas', 'temporales'
   const [vistaActiva, setVistaActiva] = useState('control_lotes');
   const [loteSeleccionadoId, setLoteSeleccionadoId] = useState(null);
   const [mostrarModalTrabajador, setMostrarModalTrabajador] = useState(false);
@@ -342,7 +341,6 @@ export default function App() {
     fecha_registro: new Date().toISOString().slice(0, 10)
   });
 
-  // Venta: soporta HUEVO, LECHE, CARNE y DERIVADO
   const [ventaProducto, setVentaProducto] = useState({
     lote_id: '',
     producto_tipo: 'HUEVO',
@@ -354,7 +352,17 @@ export default function App() {
     fecha: new Date().toISOString().slice(0, 10)
   });
 
-  // Factura / Compra con múltiples productos
+  // Factura en el área de Ventas (ADMIN y OPERARIO)
+  const [facturaVenta, setFacturaVenta] = useState({
+    lote_id: '',
+    cliente_o_desc: '',
+    items_factura: [{ producto: '', cantidad: '1', precio_unitario: '' }],
+    monto: '',
+    fecha: new Date().toISOString().slice(0, 10),
+    archivo: null
+  });
+
+  // Compra / Gasto en el área Financiera (ADMIN)
   const [nuevoMov, setNuevoMov] = useState({
     lote_id: '',
     tipo: 'COMPRA',
@@ -1139,7 +1147,6 @@ export default function App() {
     [obtenerPreciosDeLote]
   );
 
-  // Calcula disponible incluyendo todos los controles diarios del lote
   const calcularDisponibleLote = useCallback(
     (loteId, prodTipo) => {
       const loteObj = lotes.find((l) => l.id === loteId);
@@ -1376,7 +1383,119 @@ export default function App() {
     }
   };
 
-  // Recalcula monto total automáticamente cuando cambian los ítems de la factura
+  const actualizarItemsFacturaVenta = (itemsActualizados) => {
+    const totalCalculado = itemsActualizados.reduce((acc, item) => {
+      const c = Number(item.cantidad || 0);
+      const p = Number(item.precio_unitario || 0);
+      return acc + c * p;
+    }, 0);
+
+    const resumen = itemsActualizados
+      .filter((i) => String(i.producto || '').trim())
+      .map((i) => `${Number(i.cantidad || 0)} x ${String(i.producto).trim()}`)
+      .join(', ');
+
+    setFacturaVenta((prev) => ({
+      ...prev,
+      items_factura: itemsActualizados,
+      monto: totalCalculado > 0 ? String(Number(totalCalculado.toFixed(2))) : prev.monto,
+      cliente_o_desc: prev.cliente_o_desc || (resumen ? `Factura: ${resumen}` : '')
+    }));
+  };
+
+  const handleCrearFacturaVenta = async (e) => {
+    e.preventDefault();
+
+    const itemsLimpias = (facturaVenta.items_factura || [])
+      .map((it) => ({
+        producto: String(it.producto || '').trim(),
+        cantidad: Math.max(0, Number(it.cantidad || 0)),
+        precio_unitario: Math.max(0, Number(it.precio_unitario || 0)),
+        subtotal: Number(
+          (
+            Math.max(0, Number(it.cantidad || 0)) *
+            Math.max(0, Number(it.precio_unitario || 0))
+          ).toFixed(2)
+        )
+      }))
+      .filter((it) => it.producto);
+
+    const sumaItems = itemsLimpias.reduce((acc, it) => acc + it.subtotal, 0);
+    const montoFinal =
+      sumaItems > 0 ? Number(sumaItems.toFixed(2)) : Number(facturaVenta.monto || 0);
+
+    if (montoFinal <= 0 && itemsLimpias.length === 0) {
+      setMensajeEstado('Agrega al menos un producto o indica el total de la factura.');
+      return;
+    }
+
+    const loteObj = lotes.find((l) => l.id === facturaVenta.lote_id);
+    const descFinal =
+      facturaVenta.cliente_o_desc.trim() ||
+      `Factura venta (${itemsLimpias.length} prod.): ${itemsLimpias
+        .map((i) => `${i.cantidad} ${i.producto}`)
+        .join(', ')}`;
+
+    const movId = uuidv4();
+
+    try {
+      if (online && token) {
+        const fd = new FormData();
+        fd.append('id', movId);
+        if (facturaVenta.lote_id) fd.append('lote_id', facturaVenta.lote_id);
+        fd.append('tipo', 'FACTURA');
+        fd.append('categoria', 'FACTURA_VENTA');
+        fd.append('descripcion', descFinal);
+        fd.append('monto', String(montoFinal));
+        fd.append('fecha', facturaVenta.fecha);
+        fd.append('items_factura', JSON.stringify(itemsLimpias));
+        if (facturaVenta.archivo) {
+          fd.append('factura', facturaVenta.archivo);
+        }
+
+        const res = await fetch(`${API_URL}/api/finanzas/gastos`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: fd
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo guardar la factura de venta');
+        }
+        await cargarDatosServidor();
+      } else {
+        const movOffline = {
+          id: movId,
+          lote_id: facturaVenta.lote_id || null,
+          lote_codigo: loteObj?.codigo || '',
+          lote_nombre: loteObj?.nombre || '',
+          tipo: 'FACTURA',
+          categoria: 'FACTURA_VENTA',
+          descripcion: descFinal,
+          monto: montoFinal,
+          fecha: facturaVenta.fecha,
+          items_factura: itemsLimpias,
+          autor_nombre: usuario?.nombre || usuario?.email || 'Operario',
+          pendiente_sync: true
+        };
+        setMovimientos((prev) => [movOffline, ...prev]);
+        if (db.gastos) await db.gastos.put(movOffline);
+      }
+
+      setFacturaVenta({
+        lote_id: '',
+        cliente_o_desc: '',
+        items_factura: [{ producto: '', cantidad: '1', precio_unitario: '' }],
+        monto: '',
+        fecha: new Date().toISOString().slice(0, 10),
+        archivo: null
+      });
+      setMensajeEstado(`Factura de venta guardada por $${montoFinal.toLocaleString()}.`);
+    } catch (err) {
+      setMensajeEstado(err.message);
+    }
+  };
+
   const actualizarItemsFactura = (itemsActualizados) => {
     const totalCalculado = itemsActualizados.reduce((acc, item) => {
       const c = Number(item.cantidad || 0);
@@ -1703,11 +1822,11 @@ export default function App() {
     movimientos.filter((m) => m.pendiente_sync).length;
 
   const totalIngresosVentas = movimientos
-    .filter((m) => String(m.tipo || '').toUpperCase() === 'VENTA')
+    .filter((m) => ['VENTA', 'FACTURA'].includes(String(m.tipo || '').toUpperCase()))
     .reduce((acc, m) => acc + Number(m.monto || 0), 0);
 
   const totalEgresos = movimientos
-    .filter((m) => String(m.tipo || '').toUpperCase() !== 'VENTA')
+    .filter((m) => !['VENTA', 'FACTURA'].includes(String(m.tipo || '').toUpperCase()))
     .reduce((acc, m) => acc + Number(m.monto || 0), 0);
 
   const balanceNeto = totalIngresosVentas - totalEgresos;
@@ -1782,13 +1901,15 @@ export default function App() {
                 : `Sincronizar${totalPendientes > 0 ? ` (${totalPendientes})` : ''}`}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setVistaActiva('ventas')}
-              className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
-            >
-              Ir a Ventas
-            </button>
+            {!esTecnico && (
+              <button
+                type="button"
+                onClick={() => setVistaActiva('ventas')}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+              >
+                Ir a Ventas y Facturas
+              </button>
+            )}
 
             {esAdmin && (
               <>
@@ -1836,7 +1957,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Navegación didáctica con pestañas separadas */}
       <nav className="bg-white border-b border-slate-200 px-4">
         <div className="max-w-6xl mx-auto flex flex-wrap gap-5 text-sm font-semibold">
           <button
@@ -1861,7 +1981,7 @@ export default function App() {
                   : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
-              2. Ventas (Lotes y Derivados)
+              2. Ventas y Facturas
             </button>
           )}
 
@@ -1900,7 +2020,7 @@ export default function App() {
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
-                5. Facturas, Compras y Precios
+                5. Compras, Gastos y Precios
               </button>
               <button
                 type="button"
@@ -1971,7 +2091,7 @@ export default function App() {
           )}
         </section>
 
-        {/* PESTAÑA EXCLUSIVA 1: CONTROL DIARIO Y CREACIÓN DE LOTE */}
+        {/* PESTAÑA 1: CONTROL DIARIO Y CREACIÓN DE LOTE */}
         {vistaActiva === 'control_lotes' && (
           <>
             <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -2137,9 +2257,7 @@ export default function App() {
                   onSubmit={handleCrearLote}
                   className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
                 >
-                  <h2 className="text-base font-bold text-slate-800">
-                    Crear Nuevo Lote
-                  </h2>
+                  <h2 className="text-base font-bold text-slate-800">Crear Nuevo Lote</h2>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="bg-slate-100 rounded-xl px-3 py-2">
@@ -2333,7 +2451,7 @@ export default function App() {
                   </h2>
                   <p className="text-sm text-slate-600">
                     Registra aquí la producción diaria del lote y luego pasa a la pestaña{' '}
-                    <strong>2. Ventas</strong> para vender los productos disponibles o derivados.
+                    <strong>2. Ventas y Facturas</strong> para vender productos o crear facturas.
                   </p>
                 </div>
               )}
@@ -2348,7 +2466,7 @@ export default function App() {
                     onClick={() => setVistaActiva('ventas')}
                     className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
                   >
-                    Ir a Pestaña de Ventas
+                    Ir a Ventas y Facturas
                   </button>
                 )}
               </div>
@@ -2422,17 +2540,16 @@ export default function App() {
           </>
         )}
 
-        {/* PESTAÑA EXCLUSIVA 2: VENTAS (LOTES Y PRODUCTOS DERIVADOS) */}
+        {/* PESTAÑA 2: VENTAS Y FACTURAS (OPERARIO Y ADMIN) */}
         {vistaActiva === 'ventas' && !esTecnico && (
           <section className="bg-white rounded-2xl p-6 shadow-sm border border-emerald-200 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
               <div>
                 <h2 className="text-lg font-bold text-emerald-900">
-                  Módulo Exclusivo de Ventas
+                  Módulo de Ventas y Creación de Facturas
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Vende producción registrada en control diario (Huevos, Leche, Carne) o{' '}
-                  <strong>Productos Derivados</strong>.
+                  Vende productos de lotes o derivados, y crea facturas con múltiples productos.
                 </p>
               </div>
               <span
@@ -2618,6 +2735,169 @@ export default function App() {
                 {sobrepasaDisponible
                   ? 'Venta bloqueada (excede disponible)'
                   : `Confirmar Venta por $${valorAPagar.toLocaleString()}`}
+              </button>
+            </form>
+
+            {/* Crear Factura con Múltiples Productos en Ventas (Operario y Admin) */}
+            <form
+              onSubmit={handleCrearFacturaVenta}
+              className="mt-6 pt-6 border-t border-slate-200 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Crear Factura de Venta (Múltiples Productos)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Manejada por Operario y Administrador: agrega varios productos y calcula el total automáticamente.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    actualizarItemsFacturaVenta([
+                      ...facturaVenta.items_factura,
+                      { producto: '', cantidad: '1', precio_unitario: '' }
+                    ])
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                >
+                  + Agregar otro producto
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <select
+                  value={facturaVenta.lote_id}
+                  onChange={(e) =>
+                    setFacturaVenta({ ...facturaVenta, lote_id: e.target.value })
+                  }
+                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                >
+                  <option value="">Lote asociado (opcional)...</option>
+                  {lotes.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.codigo} - {l.nombre}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  required
+                  placeholder="Cliente o detalle de la factura"
+                  value={facturaVenta.cliente_o_desc}
+                  onChange={(e) =>
+                    setFacturaVenta({ ...facturaVenta, cliente_o_desc: e.target.value })
+                  }
+                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+
+                <input
+                  type="date"
+                  value={facturaVenta.fecha}
+                  onChange={(e) =>
+                    setFacturaVenta({ ...facturaVenta, fecha: e.target.value })
+                  }
+                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                {facturaVenta.items_factura.map((item, idx) => {
+                  const sub = Number(item.cantidad || 0) * Number(item.precio_unitario || 0);
+                  return (
+                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                      <input
+                        type="text"
+                        required
+                        placeholder="Producto (ej. Huevos, Leche, Queso)"
+                        value={item.producto}
+                        onChange={(e) => {
+                          const copia = [...facturaVenta.items_factura];
+                          copia[idx] = { ...copia[idx], producto: e.target.value };
+                          actualizarItemsFacturaVenta(copia);
+                        }}
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        required
+                        placeholder="Cantidad"
+                        value={item.cantidad}
+                        onChange={(e) => {
+                          const copia = [...facturaVenta.items_factura];
+                          copia[idx] = { ...copia[idx], cantidad: e.target.value };
+                          actualizarItemsFacturaVenta(copia);
+                        }}
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required
+                        placeholder="Precio unitario ($)"
+                        value={item.precio_unitario}
+                        onChange={(e) => {
+                          const copia = [...facturaVenta.items_factura];
+                          copia[idx] = { ...copia[idx], precio_unitario: e.target.value };
+                          actualizarItemsFacturaVenta(copia);
+                        }}
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                      <div className="flex items-center justify-between text-xs font-semibold text-slate-700 px-1">
+                        <span>Subtotal: ${sub.toLocaleString()}</span>
+                        {facturaVenta.items_factura.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const copia = facturaVenta.items_factura.filter((_, i) => i !== idx);
+                              actualizarItemsFacturaVenta(copia);
+                            }}
+                            className="text-red-600 font-bold"
+                          >
+                            Quitar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <input
+                  type="file"
+                  accept="image/*,.pdf,.txt"
+                  onChange={(e) =>
+                    setFacturaVenta({
+                      ...facturaVenta,
+                      archivo: e.target.files?.[0] || null
+                    })
+                  }
+                  className="text-xs text-slate-700"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  placeholder="Total de la factura ($)"
+                  value={facturaVenta.monto}
+                  onChange={(e) =>
+                    setFacturaVenta({ ...facturaVenta, monto: e.target.value })
+                  }
+                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-lg text-sm"
+              >
+                Emitir y Guardar Factura en Ventas
               </button>
             </form>
           </section>
@@ -2867,7 +3147,7 @@ export default function App() {
           </section>
         )}
 
-        {/* PESTAÑA 5: FACTURAS CON MÚLTIPLES PRODUCTOS, COMPRAS Y PRECIOS */}
+        {/* PESTAÑA 5: COMPRAS, GASTOS Y PRECIOS (ADMIN) */}
         {vistaActiva === 'finanzas' && esAdmin && (
           <section className="space-y-6">
             <form
@@ -2935,12 +3215,12 @@ export default function App() {
               className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4"
             >
               <h2 className="text-base font-bold text-slate-800">
-                Factura con Múltiples Productos y Detección Automática
+                Registrar Compra o Gasto con Múltiples Productos
               </h2>
 
               <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-2">
                 <label className="block text-xs font-bold text-emerald-900">
-                  Cargar Factura (detecta monto, tipo de gasto y productos)
+                  Cargar Factura de Compra (detecta monto, tipo de gasto y productos)
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
@@ -2977,19 +3257,13 @@ export default function App() {
                     setNuevoMov({
                       ...nuevoMov,
                       tipo: t,
-                      categoria:
-                        t === 'COMPRA'
-                          ? 'COMPRA_PRODUCTO'
-                          : t === 'VENTA'
-                            ? 'VENTA_ANIMAL'
-                            : 'ALIMENTO'
+                      categoria: t === 'COMPRA' ? 'COMPRA_PRODUCTO' : 'ALIMENTO'
                     });
                   }}
                   className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 >
-                  <option value="COMPRA">COMPRA (Factura de compra)</option>
+                  <option value="COMPRA">COMPRA</option>
                   <option value="GASTO">GASTO</option>
-                  <option value="VENTA">VENTA</option>
                 </select>
 
                 <select
@@ -3015,11 +3289,10 @@ export default function App() {
                 />
               </div>
 
-              {/* Lista de múltiples productos en la factura */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700">
-                    Productos en la Factura ({nuevoMov.items_factura.length})
+                    Productos en la Compra ({nuevoMov.items_factura.length})
                   </span>
                   <button
                     type="button"
@@ -3100,7 +3373,7 @@ export default function App() {
                 <input
                   type="text"
                   required
-                  placeholder="Descripción general de la factura"
+                  placeholder="Descripción general"
                   value={nuevoMov.descripcion}
                   onChange={(e) => setNuevoMov({ ...nuevoMov, descripcion: e.target.value })}
                   className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
@@ -3109,7 +3382,7 @@ export default function App() {
                   type="number"
                   step="any"
                   required
-                  placeholder="Valor total de la factura ($)"
+                  placeholder="Valor total ($)"
                   value={nuevoMov.monto}
                   onChange={(e) => setNuevoMov({ ...nuevoMov, monto: e.target.value })}
                   className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
@@ -3120,13 +3393,13 @@ export default function App() {
                 type="submit"
                 className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
               >
-                Guardar Factura con Productos
+                Guardar Compra / Gasto
               </button>
             </form>
 
             <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h2 className="text-base font-bold text-slate-800">
-                Historial de Facturas y Movimientos
+                Historial de Facturas, Ventas y Movimientos
               </h2>
               {movimientos.length === 0 ? (
                 <p className="text-sm text-slate-500">No hay movimientos financieros aún.</p>
@@ -3144,7 +3417,9 @@ export default function App() {
                     </thead>
                     <tbody className="divide-y">
                       {movimientos.map((m) => {
-                        const esVenta = String(m.tipo || '').toUpperCase() === 'VENTA';
+                        const esIngreso = ['VENTA', 'FACTURA'].includes(
+                          String(m.tipo || '').toUpperCase()
+                        );
                         return (
                           <tr key={m.id}>
                             <td className="py-2.5 pr-4">{m.fecha}</td>
@@ -3154,10 +3429,10 @@ export default function App() {
                             <td className="py-2.5 pr-4">{m.descripcion}</td>
                             <td
                               className={`py-2.5 pr-4 font-semibold ${
-                                esVenta ? 'text-emerald-700' : 'text-red-600'
+                                esIngreso ? 'text-emerald-700' : 'text-red-600'
                               }`}
                             >
-                              {esVenta ? '+' : '-'}${Number(m.monto || 0).toLocaleString()}
+                              {esIngreso ? '+' : '-'}${Number(m.monto || 0).toLocaleString()}
                             </td>
                             <td className="py-2.5">
                               <button
