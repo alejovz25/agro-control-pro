@@ -3,44 +3,15 @@ import React, { useState } from 'react';
 const RAW_API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 const API_URL = RAW_API_URL.replace(/\/+$/, '');
 
-function guardarSeguro(clave, valor) {
-  try {
-    localStorage.setItem(clave, valor);
-  } catch {
-    // Ignora restricciones de almacenamiento del navegador
-  }
-}
-
-function normalizarUsuario(data, fallbackEmail = '', fallbackNombre = '') {
-  const raw =
-    data?.usuario ||
-    data?.user ||
-    data?.data?.usuario ||
-    data?.data?.user ||
-    (data?.nombre || data?.email ? data : null);
-
-  if (!raw && !fallbackEmail) return null;
-
-  const fuente = raw || {};
-  return {
-    id: fuente.id || fuente.userId || '',
-    empresa_id: fuente.empresa_id || fuente.empresaId || data?.empresa?.id || '',
-    nombre: fuente.nombre || fuente.name || fallbackNombre || fallbackEmail || 'Usuario',
-    email: fuente.email || fallbackEmail,
-    rol: String(fuente.rol || fuente.role || 'ADMIN').toUpperCase()
-  };
-}
-
 export default function LoginView({ onLoginSuccess }) {
-  const [modo, setModo] = useState('login'); // 'login' | 'register'
+  const [modoRegistro, setModoRegistro] = useState(false);
+  const [nombre, setNombre] = useState('');
+  const [razonSocial, setRazonSocial] = useState('');
+  const [nit, setNit] = useState('');
+  const [direccion, setDireccion] = useState('');
+  const [telefono, setTelefono] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-
-  const [nombreEmpresa, setNombreEmpresa] = useState('');
-  const [nitRut, setNitRut] = useState('');
-  const [moneda, setMoneda] = useState('COP');
-  const [nombreAdmin, setNombreAdmin] = useState('');
-
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState('');
 
@@ -50,217 +21,254 @@ export default function LoginView({ onLoginSuccess }) {
     setCargando(true);
 
     try {
-      const endpoint =
-        modo === 'login' ? `${API_URL}/api/auth/login` : `${API_URL}/api/auth/register-empresa`;
+      const endpoint = modoRegistro ? '/api/auth/registro' : '/api/auth/login';
+      const payload = modoRegistro
+        ? {
+            nombre: nombre.trim(),
+            razon_social: razonSocial.trim() || nombre.trim(),
+            nombre_empresa: razonSocial.trim() || nombre.trim(),
+            nit: nit.trim(),
+            direccion: direccion.trim(),
+            telefono: telefono.trim(),
+            email: email.trim().toLowerCase(),
+            password
+          }
+        : {
+            email: email.trim().toLowerCase(),
+            password
+          };
 
-      const emailLimpio = email.trim();
-      const nombreAdminLimpio = nombreAdmin.trim();
-
-      const payload =
-        modo === 'login'
-          ? { email: emailLimpio, password }
-          : {
-              nombre_empresa: nombreEmpresa.trim(),
-              nit_rut: nitRut.trim(),
-              moneda,
-              nombre_admin: nombreAdminLimpio,
-              email: emailLimpio,
-              password
-            };
-
-      const res = await fetch(endpoint, {
+      const res = await fetch(`${API_URL}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
 
       const data = await res.json().catch(() => ({}));
-
       if (!res.ok) {
-        throw new Error(data.error || `Error ${res.status} al comunicarse con el servidor`);
-      }
-
-      const usuarioNormalizado = normalizarUsuario(data, emailLimpio, nombreAdminLimpio);
-      if (!usuarioNormalizado) {
-        throw new Error('La respuesta del servidor no incluyó los datos del usuario.');
-      }
-
-      const tokenRecibido = data.token || data.accessToken || data.jwt || '';
-      if (tokenRecibido) {
-        guardarSeguro('agro_token', tokenRecibido);
-      }
-      guardarSeguro('agro_usuario', JSON.stringify(usuarioNormalizado));
-
-      onLoginSuccess({
-        ...data,
-        token: tokenRecibido,
-        usuario: usuarioNormalizado
-      });
-    } catch (err) {
-      if (err.name === 'TypeError' && err.message.includes('Failed to fetch')) {
-        setError(
-          `No se pudo conectar con ${API_URL}. Verifica que el backend esté activo, que CORS permita este dominio y que VITE_API_URL esté bien configurado.`
+        throw new Error(
+          data.error ||
+            (modoRegistro
+              ? 'No se pudo registrar la cuenta o empresa'
+              : 'Correo o contraseña incorrectos')
         );
-      } else {
-        setError(err.message || 'Error al procesar la solicitud');
       }
+
+      const usuarioBase = data.usuario || data.user || {};
+      const payloadEnriquecido = {
+        ...data,
+        usuario: {
+          ...usuarioBase,
+          nombre: usuarioBase.nombre || nombre.trim() || email.trim(),
+          email: usuarioBase.email || email.trim().toLowerCase(),
+          rol: String(usuarioBase.rol || usuarioBase.role || 'ADMIN').toUpperCase(),
+          razon_social:
+            usuarioBase.razon_social ||
+            data.razon_social ||
+            razonSocial.trim() ||
+            usuarioBase.nombre ||
+            nombre.trim(),
+          nit: usuarioBase.nit || data.nit || nit.trim(),
+          direccion: usuarioBase.direccion || data.direccion || direccion.trim(),
+          telefono: usuarioBase.telefono || data.telefono || telefono.trim()
+        }
+      };
+
+      onLoginSuccess(payloadEnriquecido);
+    } catch (err) {
+      setError(err.message || 'Error de conexión con el servidor');
     } finally {
       setCargando(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-900 px-4 py-8">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6 sm:p-8">
-        <div className="text-center mb-6">
-          <h1 className="text-2xl font-bold text-emerald-800">AgroControl Pro</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Acceso para Administradores, Técnicos y Operarios
+    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-6 sm:p-8 space-y-5">
+        <div className="text-center space-y-1">
+          <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold">
+            AgroControl Pro
+          </span>
+          <h1 className="text-xl font-extrabold text-emerald-900">
+            {modoRegistro ? 'Crear Cuenta y Empresa' : 'Iniciar Sesión'}
+          </h1>
+          <p className="text-xs text-slate-500">
+            {modoRegistro
+              ? 'Registra tu empresa y cuenta principal para comenzar.'
+              : 'Ingresa con tu correo y contraseña para administrar tu operación.'}
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl mb-6">
-          <button
-            type="button"
-            onClick={() => {
-              setModo('login');
-              setError('');
-            }}
-            className={`py-2 text-sm font-semibold rounded-lg transition ${
-              modo === 'login'
-                ? 'bg-emerald-700 text-white shadow'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Iniciar Sesión
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setModo('register');
-              setError('');
-            }}
-            className={`py-2 text-sm font-semibold rounded-lg transition ${
-              modo === 'register'
-                ? 'bg-emerald-700 text-white shadow'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Registrar Empresa
-          </button>
-        </div>
-
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium"
+          >
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {modo === 'register' && (
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          {modoRegistro && (
             <>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Nombre de la Empresa / Finca
+                <label
+                  htmlFor="login-nombre"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Tu Nombre Completo
                 </label>
                 <input
+                  id="login-nombre"
                   type="text"
                   required
-                  value={nombreEmpresa}
-                  onChange={(e) => setNombreEmpresa(e.target.value)}
-                  placeholder="Ej. Hacienda El Porvenir"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  value={nombre}
+                  onChange={(e) => setNombre(e.target.value)}
+                  placeholder="Ej. Carlos Mendoza"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">
-                    NIT / RUT
+                  <label
+                    htmlFor="login-empresa"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Nombre o Razón Social
                   </label>
                   <input
+                    id="login-empresa"
                     type="text"
                     required
-                    value={nitRut}
-                    onChange={(e) => setNitRut(e.target.value)}
-                    placeholder="900123456-7"
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    value={razonSocial}
+                    onChange={(e) => setRazonSocial(e.target.value)}
+                    placeholder="Ej. Finca La Esperanza"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Moneda</label>
-                  <select
-                    value={moneda}
-                    onChange={(e) => setMoneda(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  <label
+                    htmlFor="login-nit"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    <option value="COP">COP ($)</option>
-                    <option value="USD">USD ($)</option>
-                    <option value="MXN">MXN ($)</option>
-                  </select>
+                    NIT
+                  </label>
+                  <input
+                    id="login-nit"
+                    type="text"
+                    value={nit}
+                    onChange={(e) => setNit(e.target.value)}
+                    placeholder="Ej. 900.123.456-7"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Nombre del Administrador
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={nombreAdmin}
-                  onChange={(e) => setNombreAdmin(e.target.value)}
-                  placeholder="Nombre completo"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="login-direccion"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Dirección / Vereda
+                  </label>
+                  <input
+                    id="login-direccion"
+                    type="text"
+                    value={direccion}
+                    onChange={(e) => setDireccion(e.target.value)}
+                    placeholder="Ej. Vereda El Prado"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="login-telefono"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Teléfono
+                  </label>
+                  <input
+                    id="login-telefono"
+                    type="text"
+                    value={telefono}
+                    onChange={(e) => setTelefono(e.target.value)}
+                    placeholder="Ej. 300 000 0000"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
               </div>
             </>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">
+            <label
+              htmlFor="login-email"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
               Correo Electrónico
             </label>
             <input
+              id="login-email"
               type="email"
               required
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="correo@empresa.com"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              placeholder="correo@ejemplo.com"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Contraseña</label>
+            <label
+              htmlFor="login-password"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Contraseña
+            </label>
             <input
+              id="login-password"
               type="password"
               required
-              autoComplete={modo === 'login' ? 'current-password' : 'new-password'}
+              autoComplete={modoRegistro ? 'new-password' : 'current-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
 
           <button
             type="submit"
             disabled={cargando}
-            className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold py-2.5 rounded-lg text-sm transition"
+            className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold py-2.5 rounded-lg text-sm transition"
           >
             {cargando
               ? 'Procesando...'
-              : modo === 'login'
-                ? 'Ingresar al Sistema'
-                : 'Crear Empresa y Cuenta Admin'}
+              : modoRegistro
+                ? 'Registrar Empresa y Entrar'
+                : 'Entrar al Sistema'}
           </button>
         </form>
 
-        <p className="text-xs text-slate-500 text-center mt-5">
-          ¿Eres trabajador? Inicia sesión con el correo y contraseña asignados por tu administrador.
-        </p>
+        <div className="pt-3 border-t border-slate-200 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              setError('');
+              setModoRegistro((prev) => !prev);
+            }}
+            className="text-xs font-bold text-emerald-800 hover:underline"
+          >
+            {modoRegistro
+              ? '¿Ya tienes una cuenta? Inicia sesión aquí'
+              : '¿Eres nuevo? Registra tu empresa aquí'}
+          </button>
+        </div>
       </div>
     </div>
   );
