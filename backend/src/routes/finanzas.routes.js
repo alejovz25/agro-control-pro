@@ -78,12 +78,14 @@ let esquemaFinanzasListo = false;
 async function asegurarEsquemaFinanzas(clientOrPool = db) {
   if (esquemaFinanzasListo) return;
 
-  await clientOrPool.query(`
-    ALTER TABLE movimientos_contables
-    ADD COLUMN IF NOT EXISTS producto_tipo VARCHAR(30),
-    ADD COLUMN IF NOT EXISTS cantidad_producto NUMERIC(14,2) DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS items_factura JSONB DEFAULT '[]'::jsonb;
-  `).catch(() => {});
+  await clientOrPool
+    .query(`
+      ALTER TABLE movimientos_contables
+      ADD COLUMN IF NOT EXISTS producto_tipo VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS cantidad_producto NUMERIC(14,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS items_factura JSONB DEFAULT '[]'::jsonb;
+    `)
+    .catch(() => {});
 
   await clientOrPool.query(`
     CREATE TABLE IF NOT EXISTS precios_venta (
