@@ -56,9 +56,30 @@ async function asegurarEsquemaFinanzas(clientOrPool) {
       cantidad_derivada NUMERIC(14,2) NOT NULL DEFAULT 0,
       unidad VARCHAR(30) NOT NULL DEFAULT 'und',
       precio_unitario NUMERIC(14,2) NOT NULL DEFAULT 0,
+      ubicacion VARCHAR(140) NOT NULL DEFAULT 'Bodega Derivados',
       fecha VARCHAR(20) NOT NULL,
       creado_por UUID,
       creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await clientOrPool.query(`
+    ALTER TABLE productos_derivados
+      ADD COLUMN IF NOT EXISTS ubicacion VARCHAR(140) NOT NULL DEFAULT 'Bodega Derivados';
+  `);
+
+  await clientOrPool.query(`
+    CREATE TABLE IF NOT EXISTS inventario_insumos (
+      id UUID PRIMARY KEY,
+      empresa_id UUID NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+      lote_id UUID REFERENCES lotes(id) ON DELETE SET NULL,
+      nombre VARCHAR(140) NOT NULL,
+      categoria VARCHAR(60) NOT NULL DEFAULT 'MANTENIMIENTO',
+      cantidad NUMERIC(14,2) NOT NULL DEFAULT 0,
+      unidad VARCHAR(30) NOT NULL DEFAULT 'und',
+      ubicacion VARCHAR(140) NOT NULL DEFAULT 'Bodega General',
+      costo_unitario NUMERIC(14,2) NOT NULL DEFAULT 0,
+      actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
 
@@ -79,9 +100,23 @@ async function asegurarEsquemaFinanzas(clientOrPool) {
   `);
 
   await clientOrPool.query(`
+    CREATE TABLE IF NOT EXISTS configuracion_empresa (
+      empresa_id UUID PRIMARY KEY REFERENCES empresas(id) ON DELETE CASCADE,
+      razon_social VARCHAR(180) NOT NULL DEFAULT '',
+      nit VARCHAR(60) NOT NULL DEFAULT '',
+      direccion VARCHAR(200) NOT NULL DEFAULT '',
+      telefono VARCHAR(60) NOT NULL DEFAULT '',
+      resolucion_dian VARCHAR(180) NOT NULL DEFAULT '',
+      regimen_iva VARCHAR(120) NOT NULL DEFAULT '',
+      actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await clientOrPool.query(`
     ALTER TABLE lotes
       ADD COLUMN IF NOT EXISTS carne_aprovechada_kg NUMERIC(14,2) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS origen_tipo VARCHAR(30) DEFAULT 'COMPRA',
+      ADD COLUMN IF NOT EXISTS ubicacion VARCHAR(140) NOT NULL DEFAULT 'Área de Producción',
       ADD COLUMN IF NOT EXISTS producciones_habilitadas JSONB DEFAULT '["CARNE","LECHE","HUEVO"]'::jsonb;
   `);
 
@@ -91,9 +126,9 @@ async function asegurarEsquemaFinanzas(clientOrPool) {
       ADD COLUMN IF NOT EXISTS derivado_id UUID,
       ADD COLUMN IF NOT EXISTS cantidad_producto NUMERIC(14,2) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS precio_unitario NUMERIC(14,2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS ubicacion VARCHAR(140) NOT NULL DEFAULT '',
       ADD COLUMN IF NOT EXISTS productos_detectados JSONB DEFAULT '[]'::jsonb,
-      ADD COLUMN IF NOT EXISTS items_factura JSONB DEFAULT '[]'::jsonb,
-      ADD COLUMN IF NOT EXISTS meta_factura JSONB DEFAULT '{}'::jsonb;
+      ADD COLUMN IF NOT EXISTS items_factura JSONB DEFAULT '[]'::jsonb;
   `);
 
   esquemaVerificado = true;
@@ -287,6 +322,53 @@ async function calcularDisponibleBackend(client, empresaId, loteId, prodTipo, lo
   return Math.max(0, basePeso - vendido);
 }
 
+async function descontarEnSeguimientos(client, empresaId, loteId, tiposRegistro, cantidadADescontar, fechaMov, autorNombre, descMotivo) {
+  let restante = Number(cantidadADescontar || 0);
+  if (restante <= 0) return;
+
+  const { rows } = await client.query(
+    `SELECT id, valor_principal
+     FROM seguimientos
+     WHERE empresa_id = $1
+       AND lote_id = $2
+       AND UPPER(tipo_registro) = ANY($3::text[])
+       AND COALESCE(valor_principal, 0) > 0
+     ORDER BY fecha_registro ASC, creado_en ASC`,
+    [empresaId, loteId, tiposRegistro]
+  );
+
+  for (const r of rows) {
+    if (restante <= 0) break;
+    const actual = Number(r.valor_principal || 0);
+    const descontarAqui = Math.min(actual, restante);
+    const nuevoVal = Number((actual - descontarAqui).toFixed(2));
+    restante = Number((restante - descontarAqui).toFixed(2));
+
+    await client.query(
+      `UPDATE seguimientos SET valor_principal = $1 WHERE id = $2 AND empresa_id = $3`,
+      [nuevoVal, r.id, empresaId]
+    );
+  }
+
+  await client.query(
+    `INSERT INTO seguimientos (
+      id, empresa_id, lote_id, usuario_id, autor_nombre, tipo_registro,
+      valor_principal, alimento_kg, mortalidad, ingresos_animales, observaciones, fecha_registro
+    )
+    VALUES ($1,$2,$3,NULL,$4,$5,$6,0,0,0,$7,$8)`,
+    [
+      uuidv4(),
+      empresaId,
+      loteId,
+      autorNombre || 'Facturación',
+      `SALIDA_${tiposRegistro[0]}`,
+      -Number(cantidadADescontar || 0),
+      descMotivo || `Descuento por factura (${cantidadADescontar})`,
+      fechaMov || new Date().toISOString().slice(0, 10)
+    ]
+  );
+}
+
 async function listarMovimientos(empresaId) {
   const { rows } = await db.query(
     `SELECT m.*, l.codigo AS lote_codigo, l.nombre AS lote_nombre, l.especie AS lote_especie
@@ -359,7 +441,7 @@ async function eliminarMovimientoYRevertir(client, empresaId, movId) {
       );
       loteActualizado = updRes.rows[0];
 
-      if (tipo === 'VENTA') {
+      if (tipo === 'VENTA' || tipo === 'FACTURA') {
         await client.query(
           `DELETE FROM seguimientos
            WHERE empresa_id = $1
@@ -394,6 +476,207 @@ async function eliminarMovimientoYRevertir(client, empresaId, movId) {
 
   return { eliminado: true, lote: loteActualizado };
 }
+
+router.get('/config-empresa', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (req, res) => {
+  try {
+    await asegurarEsquemaFinanzas(db);
+    const { rows } = await db.query(
+      `SELECT * FROM configuracion_empresa WHERE empresa_id = $1`,
+      [req.usuario.empresa_id]
+    );
+    return res.json(
+      rows[0] || {
+        empresa_id: req.usuario.empresa_id,
+        razon_social: '',
+        nit: '',
+        direccion: '',
+        telefono: '',
+        resolucion_dian: '',
+        regimen_iva: ''
+      }
+    );
+  } catch (err) {
+    console.error('Error consultando config empresa:', err);
+    return res.status(500).json({ error: 'Error al consultar configuración de empresa' });
+  }
+});
+
+router.put('/config-empresa', verificarAcceso(['ADMIN']), async (req, res) => {
+  const {
+    razon_social = '',
+    nit = '',
+    direccion = '',
+    telefono = '',
+    resolucion_dian = '',
+    regimen_iva = ''
+  } = req.body;
+
+  try {
+    await asegurarEsquemaFinanzas(db);
+    const { rows } = await db.query(
+      `INSERT INTO configuracion_empresa (
+        empresa_id, razon_social, nit, direccion, telefono, resolucion_dian, regimen_iva, actualizado_en
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
+      ON CONFLICT (empresa_id) DO UPDATE SET
+        razon_social = EXCLUDED.razon_social,
+        nit = EXCLUDED.nit,
+        direccion = EXCLUDED.direccion,
+        telefono = EXCLUDED.telefono,
+        resolucion_dian = EXCLUDED.resolucion_dian,
+        regimen_iva = EXCLUDED.regimen_iva,
+        actualizado_en = NOW()
+      RETURNING *`,
+      [
+        req.usuario.empresa_id,
+        String(razon_social).trim(),
+        String(nit).trim(),
+        String(direccion).trim(),
+        String(telefono).trim(),
+        String(resolucion_dian).trim(),
+        String(regimen_iva).trim()
+      ]
+    );
+    return res.json(rows[0]);
+  } catch (err) {
+    console.error('Error guardando config empresa:', err);
+    return res.status(500).json({ error: 'Error al guardar datos legales de la empresa' });
+  }
+});
+
+router.delete('/borrar-empresa-completa', verificarAcceso(['ADMIN']), async (req, res) => {
+  let client;
+  try {
+    client = await db.connect();
+    await client.query('BEGIN');
+    await asegurarEsquemaFinanzas(client);
+
+    const empId = req.usuario.empresa_id;
+    const adminId = req.usuario.id;
+
+    await client.query(`DELETE FROM movimientos_contables WHERE empresa_id = $1`, [empId]);
+    await client.query(`DELETE FROM seguimientos WHERE empresa_id = $1`, [empId]);
+    await client.query(`DELETE FROM productos_derivados WHERE empresa_id = $1`, [empId]);
+    await client.query(`DELETE FROM inventario_insumos WHERE empresa_id = $1`, [empId]);
+    await client.query(`DELETE FROM precios_lotes WHERE empresa_id = $1`, [empId]);
+    await client.query(`DELETE FROM precios_productos WHERE empresa_id = $1`, [empId]);
+    await client.query(`DELETE FROM lotes WHERE empresa_id = $1`, [empId]);
+    await client.query(`DELETE FROM cuentas_temporales WHERE empresa_id = $1`, [empId]);
+
+    await client.query(
+      `DELETE FROM usuarios WHERE empresa_id = $1 AND id <> $2`,
+      [empId, adminId]
+    ).catch(() => {});
+
+    await client.query('COMMIT');
+    return res.json({ ok: true, mensaje: 'Toda la información y trabajadores de la empresa fueron eliminados.' });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Error borrando empresa completa:', err);
+    return res.status(500).json({ error: 'No se pudo borrar toda la información de la empresa' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+router.get('/inventario-insumos', verificarAcceso(['ADMIN', 'TECNICO', 'OPERARIO']), async (req, res) => {
+  try {
+    await asegurarEsquemaFinanzas(db);
+    const { rows } = await db.query(
+      `SELECT i.*, l.codigo AS lote_codigo, l.nombre AS lote_nombre
+       FROM inventario_insumos i
+       LEFT JOIN lotes l ON l.id = i.lote_id
+       WHERE i.empresa_id = $1
+       ORDER BY i.actualizado_en DESC`,
+      [req.usuario.empresa_id]
+    );
+    return res.json(rows);
+  } catch (err) {
+    console.error('Error consultando inventario insumos:', err);
+    return res.status(500).json({ error: 'Error al consultar inventario de insumos y mantenimiento' });
+  }
+});
+
+router.post('/inventario-insumos', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) => {
+  const nombre = String(req.body.nombre || '').trim();
+  const categoria = String(req.body.categoria || 'MANTENIMIENTO').trim().toUpperCase();
+  const cantidad = Math.max(0, Number(req.body.cantidad || 0));
+  const unidad = String(req.body.unidad || 'und').trim();
+  const ubicacion = String(req.body.ubicacion || 'Bodega General').trim();
+  const costoUnitario = Math.max(0, Number(req.body.costo_unitario || 0));
+  const loteId = req.body.lote_id && isUuid(req.body.lote_id) ? req.body.lote_id : null;
+
+  if (!nombre) {
+    return res.status(400).json({ error: 'El nombre del insumo o elemento de mantenimiento es obligatorio' });
+  }
+
+  try {
+    await asegurarEsquemaFinanzas(db);
+    const id = req.body.id && isUuid(req.body.id) ? req.body.id : uuidv4();
+    const { rows } = await db.query(
+      `INSERT INTO inventario_insumos (
+        id, empresa_id, lote_id, nombre, categoria, cantidad, unidad, ubicacion, costo_unitario, actualizado_en
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
+      RETURNING *`,
+      [id, req.usuario.empresa_id, loteId, nombre, categoria, cantidad, unidad, ubicacion, costoUnitario]
+    );
+    return res.status(201).json(rows[0]);
+  } catch (err) {
+    console.error('Error creando insumo:', err);
+    return res.status(500).json({ error: 'Error al guardar en inventario de mantenimiento/compras' });
+  }
+});
+
+router.patch('/inventario-insumos/:id', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) => {
+  const ubicacion = req.body.ubicacion !== undefined ? String(req.body.ubicacion).trim() : null;
+  const cantidad = req.body.cantidad !== undefined ? Math.max(0, Number(req.body.cantidad)) : null;
+
+  try {
+    await asegurarEsquemaFinanzas(db);
+    const { rows } = await db.query(
+      `UPDATE inventario_insumos
+       SET ubicacion = COALESCE($1, ubicacion),
+           cantidad = COALESCE($2, cantidad),
+           actualizado_en = NOW()
+       WHERE id = $3 AND empresa_id = $4
+       RETURNING *`,
+      [ubicacion, cantidad, req.params.id, req.usuario.empresa_id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Elemento de inventario no encontrado' });
+    }
+    return res.json(rows[0]);
+  } catch (err) {
+    console.error('Error actualizando insumo:', err);
+    return res.status(500).json({ error: 'Error al actualizar ubicación o cantidad' });
+  }
+});
+
+router.patch('/derivados/:id', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) => {
+  const ubicacion = req.body.ubicacion !== undefined ? String(req.body.ubicacion).trim() : null;
+  const precioUnitario =
+    req.body.precio_unitario !== undefined ? Math.max(0, Number(req.body.precio_unitario)) : null;
+
+  try {
+    await asegurarEsquemaFinanzas(db);
+    const { rows } = await db.query(
+      `UPDATE productos_derivados
+       SET ubicacion = COALESCE($1, ubicacion),
+           precio_unitario = COALESCE($2, precio_unitario)
+       WHERE id = $3 AND empresa_id = $4
+       RETURNING *`,
+      [ubicacion, precioUnitario, req.params.id, req.usuario.empresa_id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Derivado no encontrado' });
+    }
+    return res.json(rows[0]);
+  } catch (err) {
+    console.error('Error actualizando derivado:', err);
+    return res.status(500).json({ error: 'Error al actualizar derivado' });
+  }
+});
 
 router.post(
   '/analizar-factura',
@@ -519,6 +802,7 @@ router.post('/derivados', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, re
   const cantidadDerivada = Math.max(0.01, Number(req.body.cantidad_derivada || 0));
   const unidad = String(req.body.unidad || 'und').trim();
   const precioUnitario = Math.max(0, Number(req.body.precio_unitario || 0));
+  const ubicacion = String(req.body.ubicacion || 'Bodega Derivados').trim();
   const fecha = req.body.fecha || new Date().toISOString().slice(0, 10);
 
   if (!nombreDerivado) {
@@ -535,11 +819,11 @@ router.post('/derivados', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, re
     const { rows } = await client.query(
       `INSERT INTO productos_derivados (
         id, empresa_id, lote_origen_id, insumo_base, cantidad_insumo,
-        nombre_derivado, cantidad_derivada, unidad, precio_unitario, fecha, creado_por
+        nombre_derivado, cantidad_derivada, unidad, precio_unitario, ubicacion, fecha, creado_por
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       RETURNING *`,
-      [id, req.usuario.empresa_id, loteOrigenId, insumoBase, cantidadInsumo, nombreDerivado, cantidadDerivada, unidad, precioUnitario, fecha, req.usuario.id]
+      [id, req.usuario.empresa_id, loteOrigenId, insumoBase, cantidadInsumo, nombreDerivado, cantidadDerivada, unidad, precioUnitario, ubicacion, fecha, req.usuario.id]
     );
 
     if (loteOrigenId) {
@@ -557,7 +841,7 @@ router.post('/derivados', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, re
           req.usuario.nombre,
           'DERIVADO',
           cantidadDerivada,
-          `Derivado creado: ${cantidadDerivada} ${unidad} de ${nombreDerivado} usando ${cantidadInsumo} de ${insumoBase}`,
+          `Derivado creado: ${cantidadDerivada} ${unidad} de ${nombreDerivado} en ${ubicacion} usando ${cantidadInsumo} de ${insumoBase}`,
           fecha
         ]
       );
@@ -723,15 +1007,10 @@ router.post(
       peso_final_kg = 0,
       monto,
       fecha,
+      ubicacion = '',
       productos_detectados,
       items_factura,
-      numero_factura,
-      cliente_nombre,
-      cliente_nit,
-      forma_pago = 'CONTADO',
-      medio_pago = 'EFECTIVO',
-      iva_porcentaje = 0,
-      datos_empresa
+      iva_porcentaje = 0
     } = req.body;
 
     const tipoSolicitado = String(tipo || (esOperario ? 'VENTA' : 'GASTO')).toUpperCase();
@@ -758,20 +1037,8 @@ router.post(
       }
     };
 
-    const parseJsonObj = (val) => {
-      if (!val) return {};
-      if (typeof val === 'object') return val;
-      try {
-        const parsed = JSON.parse(val);
-        return parsed && typeof parsed === 'object' ? parsed : {};
-      } catch {
-        return {};
-      }
-    };
-
     const listaProdDetectados = parseJsonArr(productos_detectados);
     const listaItemsFactura = parseJsonArr(items_factura);
-    const objEmpresa = parseJsonObj(datos_empresa);
     const esFacturaConItems =
       tipoNormalizado === 'FACTURA' || (!prodNorm && listaItemsFactura.length > 0);
 
@@ -800,12 +1067,14 @@ router.post(
 
       let precioUnitario = 0;
       let montoCalculado = Number(monto || 0);
-      const itemsEnriquecidos = [];
-      let cantidadTotalFactura = cantProd;
+      let loteActualizado = null;
+      let loteCodigo = '';
+      const fechaMov = fecha || new Date().toISOString().slice(0, 10);
 
+      // Si es factura con múltiples ítems, descontar inventario por cada ítem y validar disponibilidad/precio admin
+      const itemsEnriquecidos = [];
       if (esFacturaConItems && listaItemsFactura.length > 0) {
-        let sumaSubtotal = 0;
-        let sumaCant = 0;
+        let sumaFactura = 0;
 
         for (const rawItem of listaItemsFactura) {
           const cantItem = Math.max(0, Number(rawItem.cantidad || 0));
@@ -836,14 +1105,14 @@ router.post(
             );
             if (dRes.rows.length === 0) {
               await client.query('ROLLBACK');
-              return res.status(404).json({ error: 'Producto derivado no encontrado en factura' });
+              return res.status(404).json({ error: 'Producto derivado de la factura no encontrado' });
             }
             const dRow = dRes.rows[0];
             const dispD = Number(dRow.cantidad_derivada || 0);
             if (cantItem <= 0 || cantItem > dispD) {
               await client.query('ROLLBACK');
               return res.status(400).json({
-                error: `Stock insuficiente para ${dRow.nombre_derivado}: disponible ${dispD} ${dRow.unidad}`
+                error: `Stock insuficiente en inventario para ${dRow.nombre_derivado}: disponible ${dispD} ${dRow.unidad}`
               });
             }
             precioItem = Number(dRow.precio_unitario || 0);
@@ -860,31 +1129,55 @@ router.post(
             );
             if (lRes.rows.length === 0) {
               await client.query('ROLLBACK');
-              return res.status(404).json({ error: 'Lote no encontrado para ítem de factura' });
+              return res.status(404).json({ error: 'Lote del ítem de factura no encontrado' });
             }
+            const lRow = lRes.rows[0];
             const dispL = await calcularDisponibleBackend(
               client,
               req.usuario.empresa_id,
               loteItemId,
               pTipoItem,
-              lRes.rows[0]
+              lRow
             );
             if (cantItem <= 0 || cantItem > dispL) {
               await client.query('ROLLBACK');
               return res.status(400).json({
-                error: `Cantidad (${cantItem}) excede el disponible de ${pTipoItem} en el lote (${dispL})`
+                error: `Cantidad (${cantItem}) excede el inventario disponible de ${pTipoItem} en ${lRow.codigo} (${dispL})`
               });
             }
             const pLote = await obtenerPreciosLote(client, req.usuario.empresa_id, loteItemId);
             if (pTipoItem === 'LECHE') precioItem = pLote.precio_leche;
             if (pTipoItem === 'HUEVO') precioItem = pLote.precio_huevo;
             if (pTipoItem === 'CARNE') precioItem = pLote.precio_carne_kg;
+
+            const tiposMap =
+              pTipoItem === 'LECHE'
+                ? ['LECHE_LITROS', 'LECHE']
+                : pTipoItem === 'HUEVO'
+                  ? ['HUEVOS', 'HUEVO']
+                  : ['PESO_KG', 'CARNE_KG', 'CARNE'];
+
+            await descontarEnSeguimientos(
+              client,
+              req.usuario.empresa_id,
+              loteItemId,
+              tiposMap,
+              cantItem,
+              fechaMov,
+              req.usuario.nombre,
+              `Factura (${cantItem} ${pTipoItem})`
+            );
+
+            await client.query(
+              `UPDATE lotes
+               SET valor_venta_total = COALESCE(valor_venta_total, 0) + $1
+               WHERE id = $2 AND empresa_id = $3`,
+              [Number((cantItem * precioItem).toFixed(2)), loteItemId, req.usuario.empresa_id]
+            );
           }
 
           const subItem = Number((cantItem * precioItem).toFixed(2));
-          sumaSubtotal += subItem;
-          sumaCant += cantItem;
-
+          sumaFactura += subItem;
           itemsEnriquecidos.push({
             producto: String(rawItem.producto || pTipoItem || 'Ítem').trim(),
             producto_tipo: pTipoItem,
@@ -897,8 +1190,7 @@ router.post(
         }
 
         const ivaPct = Math.max(0, Number(iva_porcentaje || 0));
-        montoCalculado = Number((sumaSubtotal * (1 + ivaPct / 100)).toFixed(2));
-        cantidadTotalFactura = sumaCant;
+        montoCalculado = Number((sumaFactura * (1 + ivaPct / 100)).toFixed(2));
       } else if (tipoParaGuardar === 'VENTA' && prodNorm === 'DERIVADO') {
         if (!derivado_id || !isUuid(derivado_id)) {
           await client.query('ROLLBACK');
@@ -952,8 +1244,6 @@ router.post(
         return res.status(400).json({ error: 'Descripción y monto son obligatorios' });
       }
 
-      let loteActualizado = null;
-      let loteCodigo = '';
       if (lote_id && isUuid(lote_id)) {
         const loteRes = await client.query(
           `SELECT * FROM lotes WHERE id = $1 AND empresa_id = $2`,
@@ -963,7 +1253,7 @@ router.post(
           const lote = loteRes.rows[0];
           loteCodigo = lote.codigo || '';
 
-          if (tipoParaGuardar === 'VENTA' && prodNorm && prodNorm !== 'DERIVADO' && cantProd > 0) {
+          if (!esFacturaConItems && tipoParaGuardar === 'VENTA' && prodNorm && prodNorm !== 'DERIVADO' && cantProd > 0) {
             const disponible = await calcularDisponibleBackend(
               client,
               req.usuario.empresa_id,
@@ -985,7 +1275,7 @@ router.post(
           let nuevoPesoFin = Number(lote.peso_final_kg || 0);
           let nuevaCarneAprovechada = Number(lote.carne_aprovechada_kg || 0);
 
-          if (tipoParaGuardar === 'VENTA' || tipoParaGuardar === 'FACTURA') {
+          if (!esFacturaConItems && tipoParaGuardar === 'VENTA') {
             if (prodNorm === 'CARNE') {
               const descAnimales = cantAnimales > 0 ? cantAnimales : 1;
               nuevaCant = Math.max(0, nuevaCant - descAnimales);
@@ -1018,9 +1308,43 @@ router.post(
         }
       }
 
+      // Si es COMPRA o GASTO con ítems, registrar también en inventario_insumos con ubicación
+      if (['COMPRA', 'GASTO'].includes(tipoParaGuardar)) {
+        const itemsInsumos =
+          itemsEnriquecidos.length > 0
+            ? itemsEnriquecidos
+            : listaItemsFactura.length > 0
+              ? listaItemsFactura
+              : [{
+                  producto: String(descripcion || categoria || 'Insumo').trim(),
+                  cantidad: cantProd > 0 ? cantProd : 1,
+                  precio_unitario: montoCalculado
+                }];
+
+        for (const it of itemsInsumos) {
+          if (!String(it.producto || '').trim()) continue;
+          await client.query(
+            `INSERT INTO inventario_insumos (
+              id, empresa_id, lote_id, nombre, categoria, cantidad, unidad, ubicacion, costo_unitario, actualizado_en
+            )
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())`,
+            [
+              uuidv4(),
+              req.usuario.empresa_id,
+              lote_id && isUuid(lote_id) ? lote_id : null,
+              String(it.producto).trim(),
+              String(categoria || 'MANTENIMIENTO').toUpperCase(),
+              Math.max(1, Number(it.cantidad || 1)),
+              'und',
+              String(ubicacion || 'Bodega de Insumos y Mantenimiento').trim(),
+              Number(it.precio_unitario || montoCalculado || 0)
+            ]
+          );
+        }
+      }
+
       const movId = id && isUuid(id) ? id : uuidv4();
       const urlFactura = req.file ? `/uploads/${req.file.filename}` : null;
-      const fechaMov = fecha || new Date().toISOString().slice(0, 10);
       const descFinal = String(descripcion || 'Movimiento').trim();
       const catFinal =
         categoria ||
@@ -1030,37 +1354,16 @@ router.post(
             ? `VENTA_${prodNorm}`
             : tipoParaGuardar);
 
-      const itemsFinales = itemsEnriquecidos.length > 0 ? itemsEnriquecidos : listaItemsFactura;
-      const subtotalFactura = itemsFinales.reduce(
-        (acc, it) => acc + Number(it.subtotal ?? Number(it.cantidad || 0) * Number(it.precio_unitario || 0)),
-        0
-      );
-      const ivaPct = Math.max(0, Number(iva_porcentaje || 0));
-      const valorIva = Number((subtotalFactura * (ivaPct / 100)).toFixed(2));
-
-      const metaFacturaObj = {
-        numero_factura: String(numero_factura || `FV-${movId.slice(0, 6).toUpperCase()}`),
-        fecha_expedicion: fechaMov,
-        hora_expedicion: new Date().toTimeString().slice(0, 8),
-        cliente_nombre: String(cliente_nombre || 'Consumidor Final / Cliente General').trim(),
-        cliente_nit: String(cliente_nit || '222222222222').trim(),
-        forma_pago: String(forma_pago || 'CONTADO').toUpperCase(),
-        medio_pago: String(medio_pago || 'EFECTIVO').toUpperCase(),
-        iva_porcentaje: ivaPct,
-        subtotal: Number(subtotalFactura.toFixed(2)),
-        valor_iva: valorIva,
-        total: montoCalculado,
-        vendedor_nombre: req.usuario.nombre || req.usuario.email,
-        empresa: objEmpresa
-      };
+      const itemsFinalesParaGuardar =
+        itemsEnriquecidos.length > 0 ? itemsEnriquecidos : listaItemsFactura;
 
       const { rows } = await client.query(
         `INSERT INTO movimientos_contables (
           id, empresa_id, lote_id, derivado_id, tipo, categoria, producto_tipo, cantidad_producto,
-          precio_unitario, descripcion, cantidad_animales, peso_final_kg, monto,
-          url_factura, fecha, creado_por, productos_detectados, items_factura, meta_factura
+          precio_unitario, ubicacion, descripcion, cantidad_animales, peso_final_kg, monto,
+          url_factura, fecha, creado_por, productos_detectados, items_factura
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18::jsonb,$19::jsonb)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19::jsonb)
         ON CONFLICT (id) DO UPDATE SET
           tipo = EXCLUDED.tipo,
           categoria = EXCLUDED.categoria,
@@ -1068,14 +1371,14 @@ router.post(
           derivado_id = EXCLUDED.derivado_id,
           cantidad_producto = EXCLUDED.cantidad_producto,
           precio_unitario = EXCLUDED.precio_unitario,
+          ubicacion = EXCLUDED.ubicacion,
           descripcion = EXCLUDED.descripcion,
           cantidad_animales = EXCLUDED.cantidad_animales,
           peso_final_kg = EXCLUDED.peso_final_kg,
           monto = EXCLUDED.monto,
           fecha = EXCLUDED.fecha,
           productos_detectados = EXCLUDED.productos_detectados,
-          items_factura = EXCLUDED.items_factura,
-          meta_factura = EXCLUDED.meta_factura
+          items_factura = EXCLUDED.items_factura
         RETURNING *`,
         [
           movId,
@@ -1085,8 +1388,9 @@ router.post(
           tipoParaGuardar,
           catFinal,
           prodNorm,
-          cantidadTotalFactura,
+          cantProd,
           precioUnitario,
+          String(ubicacion || '').trim(),
           descFinal,
           cantAnimales,
           pesoFinal,
@@ -1095,12 +1399,11 @@ router.post(
           fechaMov,
           req.usuario.id,
           JSON.stringify(listaProdDetectados),
-          JSON.stringify(itemsFinales),
-          JSON.stringify(metaFacturaObj)
+          JSON.stringify(itemsFinalesParaGuardar)
         ]
       );
 
-      if (tipoParaGuardar === 'VENTA' && lote_id && isUuid(lote_id)) {
+      if (!esFacturaConItems && tipoParaGuardar === 'VENTA' && lote_id && isUuid(lote_id)) {
         await client.query(
           `INSERT INTO seguimientos (
             id, empresa_id, lote_id, usuario_id, autor_nombre, tipo_registro,
@@ -1128,11 +1431,7 @@ router.post(
         movimiento: { ...rows[0], lote_codigo: loteCodigo },
         ...rows[0],
         lote_codigo: loteCodigo,
-        lote: loteActualizado,
-        factura_documento: {
-          ...metaFacturaObj,
-          items: itemsFinales
-        }
+        lote: loteActualizado
       });
     } catch (err) {
       if (client) await client.query('ROLLBACK').catch(() => {});
@@ -1174,10 +1473,10 @@ router.post('/sync', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) =>
       await client.query(
         `INSERT INTO movimientos_contables (
           id, empresa_id, lote_id, derivado_id, tipo, categoria, producto_tipo, cantidad_producto,
-          precio_unitario, descripcion, cantidad_animales, peso_final_kg, monto,
-          url_factura, fecha, creado_por, items_factura, meta_factura
+          precio_unitario, ubicacion, descripcion, cantidad_animales, peso_final_kg, monto,
+          url_factura, fecha, creado_por, items_factura
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18::jsonb)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb)
         ON CONFLICT (id) DO NOTHING`,
         [
           movId,
@@ -1189,6 +1488,7 @@ router.post('/sync', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) =>
           prodNorm,
           cantProd,
           Number(m.precio_unitario || 0),
+          String(m.ubicacion || '').trim(),
           String(m.descripcion || 'Movimiento offline').trim(),
           Math.max(0, Number(m.cantidad_animales || 0)),
           Math.max(0, Number(m.peso_final_kg || 0)),
@@ -1196,8 +1496,7 @@ router.post('/sync', verificarAcceso(['ADMIN', 'OPERARIO']), async (req, res) =>
           m.url_factura || null,
           m.fecha || new Date().toISOString().slice(0, 10),
           req.usuario.id,
-          JSON.stringify(Array.isArray(m.items_factura) ? m.items_factura : []),
-          JSON.stringify(m.meta_factura && typeof m.meta_factura === 'object' ? m.meta_factura : {})
+          JSON.stringify(Array.isArray(m.items_factura) ? m.items_factura : [])
         ]
       );
     }
