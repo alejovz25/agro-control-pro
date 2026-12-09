@@ -48,19 +48,45 @@ function borrarSeguro(clave) {
   }
 }
 
+function extraerEmpresaDesdeCuenta(u = {}) {
+  const empObj = u.empresa && typeof u.empresa === 'object' ? u.empresa : {};
+  return {
+    razon_social:
+      u.razon_social ||
+      u.nombre_empresa ||
+      u.empresa_nombre ||
+      empObj.razon_social ||
+      empObj.nombre ||
+      u.nombre ||
+      'AGROPECUARIA EL CAMPO S.A.S.',
+    nit: u.nit || u.nit_empresa || u.documento || empObj.nit || '900.123.456-7',
+    direccion:
+      u.direccion ||
+      u.direccion_empresa ||
+      empObj.direccion ||
+      'Vereda La Clara, Km 4, Córdoba, Colombia',
+    telefono: u.telefono || u.celular || empObj.telefono || '300 000 0000',
+    correo: u.email || empObj.email || '',
+    resolucion_dian:
+      u.resolucion_dian ||
+      empObj.resolucion_dian ||
+      'Resolución DIAN No. 18764000000001 • Rango 1 al 10000',
+    regimen_iva:
+      u.regimen_iva || empObj.regimen_iva || 'Responsable de IVA - Régimen Ordinario'
+  };
+}
+
 function analizarFacturaLocal(textoEntrada = '', nombreArchivo = '') {
   const combinado = `${nombreArchivo} ${textoEntrada}`.trim();
   const lower = combinado.toLowerCase();
 
-  let tipoGasto = 'INSUMOS';
-  if (lower.includes('concentrado') || lower.includes('alimento') || lower.includes('silo')) {
+  let tipoGasto = 'MANTENIMIENTO';
+  if (lower.includes('concentrado') || lower.includes('alimento') || lower.includes('maiz')) {
     tipoGasto = 'ALIMENTO';
   } else if (lower.includes('vacuna') || lower.includes('medic') || lower.includes('sanidad')) {
     tipoGasto = 'SANIDAD';
   } else if (lower.includes('lote') || lower.includes('ganado') || lower.includes('gallina')) {
     tipoGasto = 'COMPRA_LOTE';
-  } else if (lower.includes('leche') || lower.includes('huevo') || lower.includes('carne')) {
-    tipoGasto = 'COMPRA_PRODUCTO';
   }
 
   const montos = [];
@@ -79,33 +105,9 @@ function analizarFacturaLocal(textoEntrada = '', nombreArchivo = '') {
     }
   }
 
-  const catalogo = [
-    { clave: 'leche', nombre: 'Leche', unidad: 'L' },
-    { clave: 'huevo', nombre: 'Huevos', unidad: 'und' },
-    { clave: 'carne', nombre: 'Carne', unidad: 'kg' },
-    { clave: 'concentrado', nombre: 'Concentrado', unidad: 'kg' },
-    { clave: 'vacuna', nombre: 'Medicamento / Vacuna', unidad: 'und' },
-    { clave: 'queso', nombre: 'Queso', unidad: 'kg' },
-    { clave: 'yogur', nombre: 'Yogur', unidad: 'L' }
-  ];
-
-  const productos = [];
-  for (const item of catalogo) {
-    if (lower.includes(item.clave)) {
-      const cantMatch = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(?:${item.clave}|${item.unidad})`, 'i').exec(combinado);
-      productos.push({
-        producto: item.nombre,
-        cantidad: cantMatch ? Number(String(cantMatch[1]).replace(',', '.')) || 1 : 1,
-        unidad: item.unidad,
-        precio_unitario: 0
-      });
-    }
-  }
-
   return {
     monto_detectado: montos.length > 0 ? Math.max(...montos) : 0,
-    tipo_gasto: tipoGasto,
-    productos_detectados: productos
+    tipo_gasto: tipoGasto
   };
 }
 
@@ -192,7 +194,7 @@ function GraficaLote({ registros = [], ventas = [] }) {
     <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <span className="font-semibold text-slate-800">
-          Carne vs. Producción vs. Vendido por Día (1 punto por fecha)
+          Carne vs. Producción vs. Vendido por Día
         </span>
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
@@ -205,7 +207,7 @@ function GraficaLote({ registros = [], ventas = [] }) {
           </span>
           <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
             <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
-            Vendido
+            Vendido / Facturado
           </span>
           <span>Máx: {maxVal}</span>
         </div>
@@ -231,15 +233,6 @@ function GraficaLote({ registros = [], ventas = [] }) {
             <text x={c.x} y={height - 5} textAnchor="middle" fontSize="10" fill="#475569">
               {c.label}
             </text>
-            <text x={c.x} y={c.yCarne - 8} textAnchor="middle" fontSize="9.5" fill="#b45309">
-              C:{c.carne}
-            </text>
-            <text x={c.x} y={c.yProd - 18} textAnchor="middle" fontSize="9.5" fill="#065f46">
-              P:{c.producido}
-            </text>
-            <text x={c.x} y={c.yVend + 13} textAnchor="middle" fontSize="9.5" fill="#1d4ed8">
-              V:{c.vendido}
-            </text>
           </g>
         ))}
       </svg>
@@ -260,47 +253,52 @@ export default function App() {
     }
   });
 
+  const [datosEmpresa, setDatosEmpresa] = useState(() => {
+    try {
+      const saved = JSON.parse(leerSeguro('agro_datos_empresa') || 'null');
+      if (saved && typeof saved === 'object') return saved;
+      const uSaved = JSON.parse(leerSeguro('agro_usuario') || '{}');
+      return extraerEmpresaDesdeCuenta(uSaved);
+    } catch {
+      return extraerEmpresaDesdeCuenta({});
+    }
+  });
+
   const [online, setOnline] = useState(() => navigator.onLine);
   const [vistaActiva, setVistaActiva] = useState('control_lotes');
+  const [menuMovilAbierto, setMenuMovilAbierto] = useState(false);
   const [loteSeleccionadoId, setLoteSeleccionadoId] = useState(null);
+  const [facturaVisible, setFacturaVisible] = useState(null);
   const [mostrarModalTrabajador, setMostrarModalTrabajador] = useState(false);
   const [sincronizando, setSincronizando] = useState(false);
   const [mensajeEstado, setMensajeEstado] = useState('');
 
-  const [datosEmpresa, setDatosEmpresa] = useState(() => {
-    try {
-      const saved = JSON.parse(leerSeguro('agro_datos_empresa') || 'null');
-      return (
-        saved || {
-          razon_social: 'AGROPECUARIA EL CAMPO S.A.S.',
-          nit: '900.123.456-7',
-          direccion: 'Vereda La Clara, Km 4, Antioquia, Colombia',
-          telefono: '300 000 0000',
-          resolucion_dian: 'Resolución DIAN No. 18764000000001 • Rango 1 al 10000',
-          regimen_iva: 'Responsable de IVA - No retenedor'
-        }
-      );
-    } catch {
-      return {
-        razon_social: 'AGROPECUARIA EL CAMPO S.A.S.',
-        nit: '900.123.456-7',
-        direccion: 'Antioquia, Colombia',
-        telefono: '',
-        resolucion_dian: 'Numeración autorizada DIAN',
-        regimen_iva: 'Responsable de IVA'
-      };
-    }
-  });
-
-  const [facturaVisible, setFacturaVisible] = useState(null);
-
   const [lotes, setLotes] = useState([]);
   const [movimientos, setMovimientos] = useState([]);
   const [seguimientos, setSeguimientos] = useState([]);
+
+  const [personalCuentas, setPersonalCuentas] = useState(() => {
+    try {
+      const p = JSON.parse(leerSeguro('agro_personal_cuentas') || '[]');
+      return Array.isArray(p) ? p : [];
+    } catch {
+      return [];
+    }
+  });
+
   const [derivados, setDerivados] = useState(() => {
     try {
       const d = JSON.parse(leerSeguro('agro_derivados') || '[]');
       return Array.isArray(d) ? d : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [inventarioMantenimiento, setInventarioMantenimiento] = useState(() => {
+    try {
+      const m = JSON.parse(leerSeguro('agro_inv_mantenimiento') || '[]');
+      return Array.isArray(m) ? m : [];
     } catch {
       return [];
     }
@@ -349,6 +347,15 @@ export default function App() {
     fecha_inicio: new Date().toISOString().slice(0, 10)
   });
 
+  const [nuevoMantenimiento, setNuevoMantenimiento] = useState({
+    nombre_insumo: '',
+    categoria: 'MANTENIMIENTO',
+    unidad: 'und',
+    cantidad: '',
+    costo_unitario: '',
+    fecha: new Date().toISOString().slice(0, 10)
+  });
+
   const [nuevaCuentaTemp, setNuevaCuentaTemp] = useState({
     nombre: '',
     email: '',
@@ -379,7 +386,6 @@ export default function App() {
     fecha: new Date().toISOString().slice(0, 10)
   });
 
-  // Factura en el área de Ventas (ADMIN y OPERARIO)
   const [facturaVenta, setFacturaVenta] = useState({
     numero_factura: 'FV-0001',
     lote_id: '',
@@ -396,6 +402,7 @@ export default function App() {
         producto_tipo: '',
         lote_id: '',
         derivado_id: '',
+        mantenimiento_id: '',
         disponible_ref: null,
         cantidad: '1',
         precio_unitario: ''
@@ -406,11 +413,10 @@ export default function App() {
     archivo: null
   });
 
-  // Compra / Gasto en el área Financiera (ADMIN)
   const [nuevoMov, setNuevoMov] = useState({
     lote_id: '',
     tipo: 'COMPRA',
-    categoria: 'COMPRA_PRODUCTO',
+    categoria: 'MANTENIMIENTO',
     descripcion: '',
     texto_factura_ocr: '',
     productos_detectados: [],
@@ -432,13 +438,6 @@ export default function App() {
     precio_unitario: '',
     fecha: new Date().toISOString().slice(0, 10)
   });
-
-  const handleGuardarDatosEmpresa = (e) => {
-    e.preventDefault();
-    if (!esAdmin) return;
-    guardarSeguro('agro_datos_empresa', JSON.stringify(datosEmpresa));
-    setMensajeEstado('Datos legales de la empresa emisora guardados correctamente.');
-  };
 
   const handleCambiarTipoAnimal = (tipoAnimal) => {
     const opciones = PRODUCCIONES_POR_ANIMAL[tipoAnimal] || PRODUCCIONES_POR_ANIMAL.Bovinos;
@@ -560,6 +559,7 @@ export default function App() {
     setMovimientos([]);
     setSeguimientos([]);
     setLoteSeleccionadoId(null);
+    setFacturaVisible(null);
     setMensajeEstado('');
   }, []);
 
@@ -583,14 +583,16 @@ export default function App() {
     const headers = { Authorization: `Bearer ${token}` };
 
     try {
-      const [resLotes, resSeg, resPrecios, resMov, resDerivados, resTemps] = await Promise.all([
-        fetch(`${API_URL}/api/lotes`, { headers }),
-        fetch(`${API_URL}/api/lotes/seguimientos`, { headers }),
-        fetch(`${API_URL}/api/finanzas/precios`, { headers }),
-        fetch(`${API_URL}/api/finanzas/movimientos`, { headers }),
-        fetch(`${API_URL}/api/finanzas/derivados`, { headers }),
-        fetch(`${API_URL}/api/finanzas/cuentas-temporales`, { headers })
-      ]);
+      const [resLotes, resSeg, resPrecios, resMov, resDerivados, resMant, resTemps] =
+        await Promise.all([
+          fetch(`${API_URL}/api/lotes`, { headers }),
+          fetch(`${API_URL}/api/lotes/seguimientos`, { headers }),
+          fetch(`${API_URL}/api/finanzas/precios`, { headers }),
+          fetch(`${API_URL}/api/finanzas/movimientos`, { headers }),
+          fetch(`${API_URL}/api/finanzas/derivados`, { headers }),
+          fetch(`${API_URL}/api/finanzas/inventario-mantenimiento`, { headers }),
+          fetch(`${API_URL}/api/finanzas/cuentas-temporales`, { headers })
+        ]);
 
       if (resLotes.ok) {
         const dataLotes = await resLotes.json().catch(() => []);
@@ -664,6 +666,14 @@ export default function App() {
         }
       }
 
+      if (resMant.ok) {
+        const dataMant = await resMant.json().catch(() => []);
+        if (Array.isArray(dataMant)) {
+          setInventarioMantenimiento(dataMant);
+          guardarSeguro('agro_inv_mantenimiento', JSON.stringify(dataMant));
+        }
+      }
+
       if (resTemps.ok) {
         const dataTemps = await resTemps.json().catch(() => []);
         if (Array.isArray(dataTemps)) {
@@ -701,7 +711,131 @@ export default function App() {
     }
     guardarSeguro('agro_usuario', JSON.stringify(usuarioSeguro));
     setUsuario(usuarioSeguro);
+
+    const empDesdeCuenta = extraerEmpresaDesdeCuenta({ ...u, ...data });
+    setDatosEmpresa((prev) => {
+      const combinada = {
+        ...prev,
+        razon_social: empDesdeCuenta.razon_social || prev.razon_social,
+        nit: empDesdeCuenta.nit || prev.nit,
+        direccion: empDesdeCuenta.direccion || prev.direccion,
+        telefono: empDesdeCuenta.telefono || prev.telefono,
+        correo: empDesdeCuenta.correo || prev.correo,
+        resolucion_dian: empDesdeCuenta.resolucion_dian || prev.resolucion_dian,
+        regimen_iva: empDesdeCuenta.regimen_iva || prev.regimen_iva
+      };
+      guardarSeguro('agro_datos_empresa', JSON.stringify(combinada));
+      return combinada;
+    });
+
     setMensajeEstado(`Bienvenido, ${usuarioSeguro.nombre} (${usuarioSeguro.rol})`);
+  };
+
+  const handleGuardarConfigEmpresa = (e) => {
+    e.preventDefault();
+    if (!esAdmin) return;
+    guardarSeguro('agro_datos_empresa', JSON.stringify(datosEmpresa));
+    setMensajeEstado('Configuración de la empresa guardada para las facturas.');
+  };
+
+  const handleAgregarMantenimiento = async (e) => {
+    e.preventDefault();
+    const nombreInsumo = nuevoMantenimiento.nombre_insumo.trim();
+    const cant = Math.max(0.01, Number(nuevoMantenimiento.cantidad || 0));
+    const costo = Math.max(0, Number(nuevoMantenimiento.costo_unitario || 0));
+
+    if (!nombreInsumo) {
+      setMensajeEstado('Indica el nombre del insumo de mantenimiento.');
+      return;
+    }
+
+    const itemLocal = {
+      id: uuidv4(),
+      nombre_insumo: nombreInsumo,
+      categoria: nuevoMantenimiento.categoria,
+      unidad: nuevoMantenimiento.unidad,
+      cantidad_disponible: cant,
+      costo_unitario: costo,
+      fecha_actualizacion: nuevoMantenimiento.fecha
+    };
+
+    try {
+      if (online && token) {
+        const res = await fetch(`${API_URL}/api/finanzas/inventario-mantenimiento`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ ...nuevoMantenimiento, id: itemLocal.id })
+        });
+        if (res.ok) {
+          await cargarDatosServidor();
+          setNuevoMantenimiento((prev) => ({
+            ...prev,
+            nombre_insumo: '',
+            cantidad: '',
+            costo_unitario: ''
+          }));
+          setMensajeEstado(`Insumo "${nombreInsumo}" agregado al inventario de mantenimiento.`);
+          return;
+        }
+      }
+
+      const idx = inventarioMantenimiento.findIndex(
+        (x) =>
+          String(x.nombre_insumo).toLowerCase() === nombreInsumo.toLowerCase() &&
+          String(x.unidad).toLowerCase() === nuevoMantenimiento.unidad.toLowerCase()
+      );
+      let listaNueva;
+      if (idx >= 0) {
+        listaNueva = inventarioMantenimiento.map((x, i) =>
+          i === idx
+            ? {
+                ...x,
+                cantidad_disponible: Number(x.cantidad_disponible || 0) + cant,
+                costo_unitario: costo > 0 ? costo : Number(x.costo_unitario || 0),
+                fecha_actualizacion: nuevoMantenimiento.fecha
+              }
+            : x
+        );
+      } else {
+        listaNueva = [itemLocal, ...inventarioMantenimiento];
+      }
+      setInventarioMantenimiento(listaNueva);
+      guardarSeguro('agro_inv_mantenimiento', JSON.stringify(listaNueva));
+      setNuevoMantenimiento((prev) => ({
+        ...prev,
+        nombre_insumo: '',
+        cantidad: '',
+        costo_unitario: ''
+      }));
+      setMensajeEstado(`Insumo "${nombreInsumo}" agregado al inventario de mantenimiento.`);
+    } catch (err) {
+      setMensajeEstado(err.message || 'Error al guardar insumo de mantenimiento');
+    }
+  };
+
+  const handleConsumirMantenimiento = async (item, cantConsumir) => {
+    const cant = Math.max(0, Number(cantConsumir || 0));
+    const disp = Number(item.cantidad_disponible || 0);
+    if (cant <= 0 || cant > disp) {
+      setMensajeEstado(`Cantidad inválida o superior al disponible (${disp} ${item.unidad}).`);
+      return;
+    }
+
+    const actualizada = inventarioMantenimiento.map((x) =>
+      x.id === item.id
+        ? {
+            ...x,
+            cantidad_disponible: Math.max(0, Number(x.cantidad_disponible || 0) - cant),
+            fecha_actualizacion: new Date().toISOString().slice(0, 10)
+          }
+        : x
+    );
+    setInventarioMantenimiento(actualizada);
+    guardarSeguro('agro_inv_mantenimiento', JSON.stringify(actualizada));
+    setMensajeEstado(`Se descontaron ${cant} ${item.unidad} de ${item.nombre_insumo}.`);
   };
 
   const handleCrearCuentaTemporal = async (e) => {
@@ -786,6 +920,79 @@ export default function App() {
       setMensajeEstado('Cuenta temporal eliminada.');
     } catch (err) {
       setMensajeEstado(err.message || 'Error al eliminar cuenta temporal');
+    }
+  };
+
+  const handleEliminarCuentaPersonal = async (cuentaObj) => {
+    if (!esAdmin || !cuentaObj) return;
+    if (!window.confirm(`¿Eliminar por completo la cuenta de ${cuentaObj.nombre || cuentaObj.email}?`)) {
+      return;
+    }
+
+    try {
+      if (online && token && cuentaObj.id) {
+        await fetch(`${API_URL}/api/finanzas/usuarios/${cuentaObj.id}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        }).catch(() => {});
+      }
+      const filtradas = personalCuentas.filter(
+        (p) => (p.id && p.id !== cuentaObj.id) || (p.email && p.email !== cuentaObj.email)
+      );
+      setPersonalCuentas(filtradas);
+      guardarSeguro('agro_personal_cuentas', JSON.stringify(filtradas));
+      setMensajeEstado(`Cuenta de ${cuentaObj.nombre || cuentaObj.email} eliminada.`);
+    } catch (err) {
+      setMensajeEstado(err.message || 'Error al eliminar la cuenta');
+    }
+  };
+
+  const handleEliminarEmpresaCompleta = async () => {
+    if (!esAdmin) return;
+    const confirmacion = window.prompt(
+      'ATENCIÓN: Esto eliminará por completo la empresa, sus cuentas y sus datos en la app. Escribe ELIMINAR para confirmar:'
+    );
+    if (String(confirmacion || '').trim().toUpperCase() !== 'ELIMINAR') {
+      setMensajeEstado('Eliminación completa cancelada.');
+      return;
+    }
+
+    try {
+      if (online && token) {
+        await fetch(`${API_URL}/api/finanzas/empresa-completa`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        }).catch(() => {});
+      }
+
+      [
+        'agro_token',
+        'agro_usuario',
+        'agro_datos_empresa',
+        'agro_derivados',
+        'agro_inv_mantenimiento',
+        'agro_cuentas_temporales',
+        'agro_personal_cuentas',
+        'agro_precios_por_lote'
+      ].forEach((k) => borrarSeguro(k));
+
+      if (db.lotes) await db.lotes.clear().catch(() => {});
+      if (db.gastos) await db.gastos.clear().catch(() => {});
+      if (db.seguimientos) await db.seguimientos.clear().catch(() => {});
+
+      setLotes([]);
+      setMovimientos([]);
+      setSeguimientos([]);
+      setDerivados([]);
+      setInventarioMantenimiento([]);
+      setCuentasTemporales([]);
+      setPersonalCuentas([]);
+      setPreciosPorLote({});
+      setToken('');
+      setUsuario(null);
+      setFacturaVisible(null);
+    } catch (err) {
+      setMensajeEstado(err.message || 'Error al eliminar la empresa y sus cuentas');
     }
   };
 
@@ -954,10 +1161,7 @@ export default function App() {
   };
 
   const handleEliminarLote = async (loteId) => {
-    if (!esAdmin) {
-      setMensajeEstado('Solo el administrador puede eliminar lotes o reportes.');
-      return;
-    }
+    if (!esAdmin) return;
     if (!window.confirm('¿Eliminar este lote y sus registros asociados?')) return;
 
     try {
@@ -984,11 +1188,7 @@ export default function App() {
   };
 
   const handleEliminarRegistroLote = async (seg) => {
-    if (!esAdmin) {
-      setMensajeEstado('Solo el administrador tiene permiso para eliminar reportes.');
-      return;
-    }
-    if (!seg?.id) return;
+    if (!esAdmin || !seg?.id) return;
     if (!window.confirm('¿Eliminar este reporte / registro del lote?')) return;
 
     try {
@@ -1006,7 +1206,7 @@ export default function App() {
         setSeguimientos((prev) => prev.filter((item) => item.id !== seg.id));
         if (db.seguimientos) await db.seguimientos.delete(seg.id).catch(() => {});
       }
-      setMensajeEstado('Reporte eliminado por el administrador.');
+      setMensajeEstado('Reporte eliminado.');
     } catch (err) {
       setMensajeEstado(err.message);
     }
@@ -1065,8 +1265,10 @@ export default function App() {
       setMovimientos([]);
       setSeguimientos([]);
       setDerivados([]);
+      setInventarioMantenimiento([]);
       setLoteSeleccionadoId(null);
       guardarSeguro('agro_derivados', '[]');
+      guardarSeguro('agro_inv_mantenimiento', '[]');
       if (db.lotes) await db.lotes.clear().catch(() => {});
       if (db.gastos) await db.gastos.clear().catch(() => {});
       if (db.seguimientos) await db.seguimientos.clear().catch(() => {});
@@ -1179,9 +1381,7 @@ export default function App() {
         mortalidad: '0',
         observaciones: ''
       }));
-      setMensajeEstado(
-        `Control diario guardado (${val} ${tipoFinal}). Ya está disponible en la pestaña Ventas.`
-      );
+      setMensajeEstado('Control diario guardado y sumado al inventario producido.');
     } catch (err) {
       setMensajeEstado(err.message || 'Error al guardar registro');
     }
@@ -1204,31 +1404,31 @@ export default function App() {
       if (!loteObj) return { disponible: 0, producido: 0, vendido: 0, animalesActuales: 0 };
 
       const segs = seguimientos.filter((s) => s.lote_id === loteId);
-      const ventasProd = movimientos.filter(
+      const salidasProd = movimientos.filter(
         (m) =>
           m.lote_id === loteId &&
-          String(m.tipo || '').toUpperCase() === 'VENTA' &&
+          ['VENTA', 'FACTURA'].includes(String(m.tipo || '').toUpperCase()) &&
           String(m.producto_tipo || '').toUpperCase() === prodTipo
       );
 
-      let vendidoEnFacturas = 0;
-      for (const m of movimientos) {
-        if (String(m.tipo || '').toUpperCase() !== 'FACTURA') continue;
-        if (Array.isArray(m.items_factura)) {
-          for (const it of m.items_factura) {
-            if (
-              it.lote_id === loteId &&
-              String(it.producto_tipo || '').toUpperCase() === prodTipo
-            ) {
-              vendidoEnFacturas += Number(it.cantidad || 0);
-            }
-          }
-        }
-      }
+      const vendidoDirecto = salidasProd.reduce((a, m) => a + Number(m.cantidad_producto || 0), 0);
+      const vendidoEnFacturas = movimientos
+        .filter((m) => String(m.tipo || '').toUpperCase() === 'FACTURA')
+        .reduce((acc, m) => {
+          const items = Array.isArray(m.items_factura) ? m.items_factura : [];
+          return (
+            acc +
+            items
+              .filter(
+                (it) =>
+                  String(it.producto_tipo || '').toUpperCase() === prodTipo &&
+                  it.lote_id === loteId
+              )
+              .reduce((s, it) => s + Number(it.cantidad || 0), 0)
+          );
+        }, 0);
 
-      const vendido =
-        ventasProd.reduce((a, m) => a + Number(m.cantidad_producto || 0), 0) +
-        vendidoEnFacturas;
+      const vendido = Math.max(vendidoDirecto, vendidoEnFacturas);
       const animalesActuales = Number(loteObj.cantidad_actual ?? loteObj.cantidad_inicial ?? 0);
 
       if (prodTipo === 'LECHE') {
@@ -1264,11 +1464,12 @@ export default function App() {
       if (dispHuevo.disponible > 0) {
         lista.push({
           key: `LOTE:${l.id}:HUEVO`,
-          label: `${l.codigo} • Huevos (Disp: ${dispHuevo.disponible} und • $${Number(pLote.precio_huevo || 0).toLocaleString()}/und)`,
+          label: `${l.codigo} - Huevos (Disp: ${dispHuevo.disponible} und • $${Number(pLote.precio_huevo || 0).toLocaleString()}/und)`,
           producto: `Huevos (${l.codigo})`,
           producto_tipo: 'HUEVO',
           lote_id: l.id,
           derivado_id: null,
+          mantenimiento_id: null,
           disponible: dispHuevo.disponible,
           precio_unitario: Number(pLote.precio_huevo || 0)
         });
@@ -1278,11 +1479,12 @@ export default function App() {
       if (dispLeche.disponible > 0) {
         lista.push({
           key: `LOTE:${l.id}:LECHE`,
-          label: `${l.codigo} • Leche (Disp: ${dispLeche.disponible} L • $${Number(pLote.precio_leche || 0).toLocaleString()}/L)`,
+          label: `${l.codigo} - Leche (Disp: ${dispLeche.disponible} L • $${Number(pLote.precio_leche || 0).toLocaleString()}/L)`,
           producto: `Leche (${l.codigo})`,
           producto_tipo: 'LECHE',
           lote_id: l.id,
           derivado_id: null,
+          mantenimiento_id: null,
           disponible: dispLeche.disponible,
           precio_unitario: Number(pLote.precio_leche || 0)
         });
@@ -1292,11 +1494,12 @@ export default function App() {
       if (dispCarne.disponible > 0) {
         lista.push({
           key: `LOTE:${l.id}:CARNE`,
-          label: `${l.codigo} • Carne (Disp: ${dispCarne.disponible} kg • $${Number(pLote.precio_carne_kg || 0).toLocaleString()}/kg)`,
+          label: `${l.codigo} - Carne (Disp: ${dispCarne.disponible} kg • $${Number(pLote.precio_carne_kg || 0).toLocaleString()}/kg)`,
           producto: `Carne (${l.codigo})`,
           producto_tipo: 'CARNE',
           lote_id: l.id,
           derivado_id: null,
+          mantenimiento_id: null,
           disponible: dispCarne.disponible,
           precio_unitario: Number(pLote.precio_carne_kg || 0)
         });
@@ -1313,14 +1516,32 @@ export default function App() {
           producto_tipo: 'DERIVADO',
           lote_id: d.lote_origen_id || null,
           derivado_id: d.id,
+          mantenimiento_id: null,
           disponible: dispD,
           precio_unitario: Number(d.precio_unitario || 0)
         });
       }
     }
 
+    for (const m of inventarioMantenimiento) {
+      const dispM = Number(m.cantidad_disponible || 0);
+      if (dispM > 0) {
+        lista.push({
+          key: `MANT:${m.id}`,
+          label: `Mantenimiento: ${m.nombre_insumo} (Disp: ${dispM} ${m.unidad} • $${Number(m.costo_unitario || 0).toLocaleString()}/${m.unidad})`,
+          producto: `${m.nombre_insumo} (${m.unidad})`,
+          producto_tipo: 'MANTENIMIENTO',
+          lote_id: null,
+          derivado_id: null,
+          mantenimiento_id: m.id,
+          disponible: dispM,
+          precio_unitario: Number(m.costo_unitario || 0)
+        });
+      }
+    }
+
     return lista;
-  }, [lotes, derivados, calcularDisponibleLote, obtenerPreciosDeLote]);
+  }, [lotes, derivados, inventarioMantenimiento, calcularDisponibleLote, obtenerPreciosDeLote]);
 
   const derivadoSeleccionado = useMemo(
     () => derivados.find((d) => d.id === ventaProducto.derivado_id) || derivados[0] || null,
@@ -1413,7 +1634,7 @@ export default function App() {
         }
 
         setVentaProducto((prev) => ({ ...prev, cantidad_producto: '', descripcion: '' }));
-        setMensajeEstado(`Venta de derivado registrada por $${montoDer.toLocaleString()}.`);
+        setMensajeEstado(`Venta registrada y descontada del inventario por $${montoDer.toLocaleString()}.`);
       } catch (err) {
         setMensajeEstado(err.message);
       }
@@ -1513,189 +1734,165 @@ export default function App() {
         peso_final_kg: '',
         descripcion: ''
       }));
-      setMensajeEstado(`Venta registrada por $${montoCalculado.toLocaleString()}.`);
+      setMensajeEstado(`Venta registrada y descontada del inventario por $${montoCalculado.toLocaleString()}.`);
     } catch (err) {
       setMensajeEstado(err.message);
     }
   };
 
-  const actualizarItemsFacturaVenta = (itemsActualizados, ivaOverride = null) => {
-    const subtotalCalculado = itemsActualizados.reduce((acc, item) => {
+  const calcularTotalesFacturaVenta = useCallback((itemsArr, ivaStr) => {
+    const subtotal = (itemsArr || []).reduce((acc, item) => {
       const c = Number(item.cantidad || 0);
       const p = Number(item.precio_unitario || 0);
       return acc + c * p;
     }, 0);
+    const ivaPct = Math.max(0, Number(ivaStr || 0));
+    const ivaMonto = Number((subtotal * (ivaPct / 100)).toFixed(2));
+    const total = Number((subtotal + ivaMonto).toFixed(2));
+    return { subtotal: Number(subtotal.toFixed(2)), ivaPct, ivaMonto, total };
+  }, []);
 
-    const ivaPct = Number(ivaOverride !== null ? ivaOverride : facturaVenta.iva_porcentaje || 0);
-    const totalConIva = subtotalCalculado * (1 + Math.max(0, ivaPct) / 100);
+  const actualizarItemsFacturaVenta = (itemsActualizados, ivaOverride = null) => {
+    const ivaActual = ivaOverride !== null ? ivaOverride : facturaVenta.iva_porcentaje;
+    const { total } = calcularTotalesFacturaVenta(itemsActualizados, ivaActual);
+
+    const resumen = itemsActualizados
+      .filter((i) => String(i.producto || '').trim())
+      .map((i) => `${Number(i.cantidad || 0)} x ${String(i.producto).trim()}`)
+      .join(', ');
 
     setFacturaVenta((prev) => ({
       ...prev,
-      iva_porcentaje: ivaOverride !== null ? String(ivaOverride) : prev.iva_porcentaje,
+      iva_porcentaje: ivaActual,
       items_factura: itemsActualizados,
-      monto: totalConIva > 0 ? String(Number(totalConIva.toFixed(2))) : ''
+      monto: total > 0 ? String(total) : '',
+      cliente_o_desc: prev.cliente_o_desc || (resumen ? `Factura: ${resumen}` : '')
     }));
   };
 
-  const handleSeleccionarItemInventario = (idx, origenKey) => {
-    const copia = [...facturaVenta.items_factura];
+  const handleSeleccionarItemInventarioFactura = (idx, origenKey) => {
     const encontrado = opcionesInventarioFactura.find((op) => op.key === origenKey);
-
+    const copia = [...facturaVenta.items_factura];
     if (!encontrado) {
       copia[idx] = {
         ...copia[idx],
         origen_key: '',
-        producto: '',
         producto_tipo: '',
         lote_id: '',
         derivado_id: '',
-        disponible_ref: null,
-        precio_unitario: ''
+        mantenimiento_id: '',
+        disponible_ref: null
       };
-    } else {
-      copia[idx] = {
-        ...copia[idx],
-        origen_key: encontrado.key,
-        producto: encontrado.producto,
-        producto_tipo: encontrado.producto_tipo,
-        lote_id: encontrado.lote_id || '',
-        derivado_id: encontrado.derivado_id || '',
-        disponible_ref: encontrado.disponible,
-        cantidad: '1',
-        precio_unitario: String(encontrado.precio_unitario)
-      };
+      actualizarItemsFacturaVenta(copia);
+      return;
     }
+
+    copia[idx] = {
+      ...copia[idx],
+      origen_key: encontrado.key,
+      producto: encontrado.producto,
+      producto_tipo: encontrado.producto_tipo,
+      lote_id: encontrado.lote_id || '',
+      derivado_id: encontrado.derivado_id || '',
+      mantenimiento_id: encontrado.mantenimiento_id || '',
+      disponible_ref: encontrado.disponible,
+      precio_unitario: String(encontrado.precio_unitario || 0)
+    };
     actualizarItemsFacturaVenta(copia);
   };
-
-  const itemsFacturaConValidacion = useMemo(() => {
-    return (facturaVenta.items_factura || []).map((it) => {
-      const opActual = opcionesInventarioFactura.find((o) => o.key === it.origen_key);
-      const disp = opActual ? opActual.disponible : it.disponible_ref;
-      const cant = Number(it.cantidad || 0);
-      const excede = disp !== null && disp !== undefined && cant > Number(disp);
-      const subtotal = Math.max(0, cant) * Math.max(0, Number(it.precio_unitario || 0));
-      return { ...it, disponible_actual: disp, excede, subtotal };
-    });
-  }, [facturaVenta.items_factura, opcionesInventarioFactura]);
-
-  const facturaTieneStockExcedido = useMemo(
-    () => itemsFacturaConValidacion.some((it) => it.excede),
-    [itemsFacturaConValidacion]
-  );
-
-  const subtotalFacturaActual = useMemo(
-    () => itemsFacturaConValidacion.reduce((acc, it) => acc + it.subtotal, 0),
-    [itemsFacturaConValidacion]
-  );
-
-  const valorIvaFacturaActual = useMemo(() => {
-    const pct = Math.max(0, Number(facturaVenta.iva_porcentaje || 0));
-    return Number(((subtotalFacturaActual * pct) / 100).toFixed(2));
-  }, [subtotalFacturaActual, facturaVenta.iva_porcentaje]);
-
-  const totalFacturaActual = useMemo(
-    () => Number((subtotalFacturaActual + valorIvaFacturaActual).toFixed(2)),
-    [subtotalFacturaActual, valorIvaFacturaActual]
-  );
 
   const handleCrearFacturaVenta = async (e) => {
     e.preventDefault();
 
-    if (facturaTieneStockExcedido) {
-      setMensajeEstado('Bloqueado: uno o más productos superan el stock disponible.');
-      return;
-    }
-
-    const itemsLimpias = itemsFacturaConValidacion
-      .map((it) => ({
-        origen_key: it.origen_key || '',
-        producto: String(it.producto || '').trim(),
-        producto_tipo: it.producto_tipo || '',
-        lote_id: it.lote_id || null,
-        derivado_id: it.derivado_id || null,
-        cantidad: Math.max(0, Number(it.cantidad || 0)),
-        precio_unitario: Math.max(0, Number(it.precio_unitario || 0)),
-        subtotal: Number(it.subtotal.toFixed(2))
-      }))
+    const itemsLimpias = (facturaVenta.items_factura || [])
+      .map((it) => {
+        const cant = Math.max(0, Number(it.cantidad || 0));
+        const precio = Math.max(0, Number(it.precio_unitario || 0));
+        return {
+          origen_key: it.origen_key || '',
+          producto: String(it.producto || '').trim(),
+          producto_tipo: it.producto_tipo || null,
+          lote_id: it.lote_id || null,
+          derivado_id: it.derivado_id || null,
+          mantenimiento_id: it.mantenimiento_id || null,
+          disponible_ref: it.disponible_ref,
+          cantidad: cant,
+          precio_unitario: precio,
+          subtotal: Number((cant * precio).toFixed(2))
+        };
+      })
       .filter((it) => it.producto && it.cantidad > 0);
 
     if (itemsLimpias.length === 0) {
-      setMensajeEstado('Selecciona al menos un producto disponible del inventario.');
+      setMensajeEstado('Agrega al menos un producto con cantidad mayor a cero.');
       return;
     }
 
-    const clienteNombre = facturaVenta.cliente_nombre.trim() || 'Consumidor Final';
+    for (const it of itemsLimpias) {
+      if (
+        it.disponible_ref !== null &&
+        it.disponible_ref !== undefined &&
+        it.cantidad > Number(it.disponible_ref)
+      ) {
+        setMensajeEstado(
+          `Bloqueado: "${it.producto}" (${it.cantidad}) supera el stock disponible en inventario (${it.disponible_ref}).`
+        );
+        return;
+      }
+    }
+
+    const { subtotal, ivaPct, ivaMonto, total } = calcularTotalesFacturaVenta(
+      itemsLimpias,
+      facturaVenta.iva_porcentaje
+    );
+
+    const clienteNombre =
+      facturaVenta.cliente_nombre.trim() ||
+      facturaVenta.cliente_o_desc.trim() ||
+      'Consumidor Final';
     const clienteNit = facturaVenta.cliente_nit.trim() || '222222222222';
-    const consecutivo =
-      facturaVenta.numero_factura.trim() ||
-      `FV-${String(movimientos.filter((m) => m.tipo === 'FACTURA').length + 1).padStart(4, '0')}`;
-    const ivaPct = Math.max(0, Number(facturaVenta.iva_porcentaje || 0));
-    const subtotalFinal = itemsLimpias.reduce((acc, it) => acc + it.subtotal, 0);
-    const ivaValor = Number(((subtotalFinal * ivaPct) / 100).toFixed(2));
-    const montoFinal = Number((subtotalFinal + ivaValor).toFixed(2));
-
-    const primerLoteId =
-      facturaVenta.lote_id || itemsLimpias.find((i) => i.lote_id)?.lote_id || '';
-    const loteObj = lotes.find((l) => l.id === primerLoteId);
-
-    const descFinal = `Factura ${consecutivo} • ${clienteNombre} (${clienteNit}): ${itemsLimpias
-      .map((i) => `${i.cantidad} ${i.producto}`)
-      .join(', ')}`;
-
+    const descFinal =
+      facturaVenta.cliente_o_desc.trim() ||
+      `Factura ${facturaVenta.numero_factura} - ${clienteNombre}`;
+    const loteObj = lotes.find((l) => l.id === facturaVenta.lote_id);
     const movId = uuidv4();
-    const facturaCompleta = {
+
+    const docFactura = {
       id: movId,
-      numero_factura: consecutivo,
-      lote_id: primerLoteId || null,
-      lote_codigo: loteObj?.codigo || '',
-      lote_nombre: loteObj?.nombre || '',
-      tipo: 'FACTURA',
-      categoria: 'FACTURA_VENTA',
-      cliente_nombre: clienteNombre,
-      cliente_nit: clienteNit,
-      forma_pago: facturaVenta.forma_pago,
-      medio_pago: facturaVenta.medio_pago,
-      iva_porcentaje: ivaPct,
-      subtotal_factura: subtotalFinal,
-      iva_valor: ivaValor,
-      descripcion: descFinal,
-      monto: montoFinal,
+      numero_factura: facturaVenta.numero_factura || `FV-${movId.slice(0, 6).toUpperCase()}`,
       fecha: facturaVenta.fecha,
-      items_factura: itemsLimpias,
-      empresa_emisora: datosEmpresa,
-      autor_nombre: usuario?.nombre || usuario?.email || 'Equipo',
-      pendiente_sync: !online
+      empresa: datosEmpresa,
+      cliente: {
+        nombre: clienteNombre,
+        nit: clienteNit,
+        forma_pago: facturaVenta.forma_pago,
+        medio_pago: facturaVenta.medio_pago
+      },
+      items: itemsLimpias,
+      subtotal,
+      ivaPct,
+      ivaMonto,
+      total,
+      elaborado_por: nombreUsuario
     };
 
     try {
-      // Descuenta stock de derivados si aplica
-      const descuentosDerivados = itemsLimpias.filter(
-        (it) => it.producto_tipo === 'DERIVADO' && it.derivado_id
-      );
-      if (descuentosDerivados.length > 0) {
-        const sigDerivados = derivados.map((d) => {
-          const descItem = descuentosDerivados.find((x) => x.derivado_id === d.id);
-          if (!descItem) return d;
-          return {
-            ...d,
-            cantidad_derivada: Math.max(0, Number(d.cantidad_derivada || 0) - descItem.cantidad)
-          };
-        });
-        setDerivados(sigDerivados);
-        guardarSeguro('agro_derivados', JSON.stringify(sigDerivados));
-      }
-
       if (online && token) {
         const fd = new FormData();
         fd.append('id', movId);
-        if (primerLoteId) fd.append('lote_id', primerLoteId);
+        if (facturaVenta.lote_id) fd.append('lote_id', facturaVenta.lote_id);
         fd.append('tipo', 'FACTURA');
         fd.append('categoria', 'FACTURA_VENTA');
         fd.append('descripcion', descFinal);
-        fd.append('monto', String(montoFinal));
+        fd.append('monto', String(total));
         fd.append('fecha', facturaVenta.fecha);
         fd.append('items_factura', JSON.stringify(itemsLimpias));
+        fd.append('numero_factura', docFactura.numero_factura);
+        fd.append('cliente_nombre', clienteNombre);
+        fd.append('cliente_nit', clienteNit);
+        fd.append('forma_pago', facturaVenta.forma_pago);
+        fd.append('medio_pago', facturaVenta.medio_pago);
+        fd.append('iva_porcentaje', String(ivaPct));
         if (facturaVenta.archivo) {
           fd.append('factura', facturaVenta.archivo);
         }
@@ -1710,17 +1907,63 @@ export default function App() {
           throw new Error(errData.error || 'No se pudo guardar la factura de venta');
         }
         await cargarDatosServidor();
-        setMovimientos((prev) =>
-          prev.map((m) => (m.id === movId ? { ...m, ...facturaCompleta, pendiente_sync: false } : m))
-        );
       } else {
-        setMovimientos((prev) => [facturaCompleta, ...prev]);
-        if (db.gastos) await db.gastos.put(facturaCompleta);
+        const movOffline = {
+          id: movId,
+          lote_id: facturaVenta.lote_id || null,
+          lote_codigo: loteObj?.codigo || '',
+          lote_nombre: loteObj?.nombre || '',
+          tipo: 'FACTURA',
+          categoria: 'FACTURA_VENTA',
+          descripcion: descFinal,
+          monto: total,
+          fecha: facturaVenta.fecha,
+          items_factura: itemsLimpias,
+          documento_factura: docFactura,
+          autor_nombre: nombreUsuario,
+          pendiente_sync: true
+        };
+        setMovimientos((prev) => [movOffline, ...prev]);
+        if (db.gastos) await db.gastos.put(movOffline);
+
+        let sigDerivados = [...derivados];
+        let sigMant = [...inventarioMantenimiento];
+
+        for (const it of itemsLimpias) {
+          if (it.producto_tipo === 'DERIVADO' && it.derivado_id) {
+            sigDerivados = sigDerivados.map((d) =>
+              d.id === it.derivado_id
+                ? {
+                    ...d,
+                    cantidad_derivada: Math.max(0, Number(d.cantidad_derivada || 0) - it.cantidad)
+                  }
+                : d
+            );
+          } else if (it.producto_tipo === 'MANTENIMIENTO' && it.mantenimiento_id) {
+            sigMant = sigMant.map((m) =>
+              m.id === it.mantenimiento_id
+                ? {
+                    ...m,
+                    cantidad_disponible: Math.max(
+                      0,
+                      Number(m.cantidad_disponible || 0) - it.cantidad
+                    )
+                  }
+                : m
+            );
+          }
+        }
+
+        setDerivados(sigDerivados);
+        setInventarioMantenimiento(sigMant);
+        guardarSeguro('agro_derivados', JSON.stringify(sigDerivados));
+        guardarSeguro('agro_inv_mantenimiento', JSON.stringify(sigMant));
       }
 
-      const siguienteNum = Number(String(consecutivo).replace(/\D/g, '') || 1) + 1;
+      setFacturaVisible(docFactura);
+      const sigConsecutivo = `FV-${String(Math.floor(Math.random() * 9000) + 1000)}`;
       setFacturaVenta({
-        numero_factura: `FV-${String(siguienteNum).padStart(4, '0')}`,
+        numero_factura: sigConsecutivo,
         lote_id: '',
         cliente_nombre: '',
         cliente_nit: '',
@@ -1735,6 +1978,7 @@ export default function App() {
             producto_tipo: '',
             lote_id: '',
             derivado_id: '',
+            mantenimiento_id: '',
             disponible_ref: null,
             cantidad: '1',
             precio_unitario: ''
@@ -1744,83 +1988,77 @@ export default function App() {
         fecha: new Date().toISOString().slice(0, 10),
         archivo: null
       });
-      setFacturaVisible(facturaCompleta);
-      setMensajeEstado(`Factura ${consecutivo} emitida por $${montoFinal.toLocaleString()}.`);
+      setMensajeEstado(
+        `Factura ${docFactura.numero_factura} emitida por $${total.toLocaleString()} y descontada del inventario.`
+      );
     } catch (err) {
       setMensajeEstado(err.message);
     }
   };
 
-  const actualizarItemsFactura = (itemsActualizados) => {
+  const abrirDocumentoDeMovimiento = (mov) => {
+    if (mov?.documento_factura) {
+      setFacturaVisible(mov.documento_factura);
+      return;
+    }
+    const items =
+      Array.isArray(mov?.items_factura) && mov.items_factura.length > 0
+        ? mov.items_factura
+        : [
+            {
+              producto: mov?.descripcion || 'Producto',
+              cantidad: Number(mov?.cantidad_producto || 1),
+              precio_unitario: Number(mov?.precio_unitario || mov?.monto || 0),
+              subtotal: Number(mov?.monto || 0)
+            }
+          ];
+    const subtotal = items.reduce((a, x) => a + Number(x.subtotal || 0), 0);
+    const total = Number(mov?.monto || subtotal);
+    setFacturaVisible({
+      id: mov.id,
+      numero_factura: `FV-${String(mov.id || '').slice(0, 6).toUpperCase()}`,
+      fecha: mov.fecha || new Date().toISOString().slice(0, 10),
+      empresa: datosEmpresa,
+      cliente: {
+        nombre: mov.descripcion || 'Cliente General',
+        nit: '222222222222',
+        forma_pago: 'CONTADO',
+        medio_pago: 'EFECTIVO'
+      },
+      items,
+      subtotal,
+      ivaPct: 0,
+      ivaMonto: 0,
+      total,
+      elaborado_por: mov.autor_nombre || nombreUsuario
+    });
+  };
+
+  const actualizarItemsFacturaCompra = (itemsActualizados) => {
     const totalCalculado = itemsActualizados.reduce((acc, item) => {
       const c = Number(item.cantidad || 0);
       const p = Number(item.precio_unitario || 0);
       return acc + c * p;
     }, 0);
 
-    const resumenItems = itemsActualizados
-      .filter((i) => String(i.producto || '').trim())
-      .map((i) => `${Number(i.cantidad || 0)} x ${String(i.producto).trim()}`)
-      .join(', ');
-
     setNuevoMov((prev) => ({
       ...prev,
       items_factura: itemsActualizados,
-      monto: totalCalculado > 0 ? String(Number(totalCalculado.toFixed(2))) : prev.monto,
-      descripcion: resumenItems ? `Factura: ${resumenItems}` : prev.descripcion
+      monto: totalCalculado > 0 ? String(Number(totalCalculado.toFixed(2))) : prev.monto
     }));
   };
 
-  const handleSeleccionarFactura = async (archivo) => {
+  const handleSeleccionarFacturaCompra = async (archivo) => {
     if (!archivo) return;
     let textoOcr = nuevoMov.texto_factura_ocr || '';
-
     try {
-      if (archivo.type.startsWith('image/') && typeof window !== 'undefined' && window.Tesseract) {
-        const ocrRes = await window.Tesseract.recognize(archivo, 'spa+eng');
-        textoOcr = ocrRes?.data?.text || textoOcr;
-      } else if (archivo.type === 'text/plain' && archivo.text) {
+      if (archivo.type === 'text/plain' && archivo.text) {
         textoOcr = await archivo.text();
       }
     } catch {
-      // Continúa con detección local
+      // Continúa sin OCR
     }
-
-    let detectado = analizarFacturaLocal(textoOcr, archivo.name);
-
-    if (online && token) {
-      try {
-        const fd = new FormData();
-        fd.append('factura', archivo);
-        fd.append('texto_ocr', textoOcr);
-        fd.append('nombre_archivo', archivo.name);
-        const res = await fetch(`${API_URL}/api/finanzas/analizar-factura`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: fd
-        });
-        if (res.ok) {
-          const data = await res.json();
-          detectado = { ...detectado, ...data };
-        }
-      } catch {
-        // Usa detección local
-      }
-    }
-
-    const prodsLista = Array.isArray(detectado.productos_detectados)
-      ? detectado.productos_detectados
-      : [];
-
-    const itemsDesdeFactura =
-      prodsLista.length > 0
-        ? prodsLista.map((p) => ({
-            producto: `${p.producto} (${p.unidad})`,
-            cantidad: String(p.cantidad || 1),
-            precio_unitario: String(p.precio_unitario || '')
-          }))
-        : nuevoMov.items_factura;
-
+    const detectado = analizarFacturaLocal(textoOcr, archivo.name);
     setNuevoMov((prev) => ({
       ...prev,
       archivo,
@@ -1830,15 +2068,7 @@ export default function App() {
         Number(detectado.monto_detectado || 0) > 0
           ? String(detectado.monto_detectado)
           : prev.monto,
-      productos_detectados: prodsLista,
-      items_factura: itemsDesdeFactura,
-      descripcion:
-        prev.descripcion ||
-        (prodsLista.length > 0
-          ? `Factura ${archivo.name}: ${prodsLista
-              .map((p) => `${p.cantidad} ${p.unidad} ${p.producto}`)
-              .join(', ')}`
-          : `Factura ${archivo.name}`)
+      descripcion: prev.descripcion || `Factura compra ${archivo.name}`
     }));
   };
 
@@ -1853,24 +2083,23 @@ export default function App() {
         cantidad: Math.max(0, Number(it.cantidad || 0)),
         precio_unitario: Math.max(0, Number(it.precio_unitario || 0)),
         subtotal: Number(
-          (Math.max(0, Number(it.cantidad || 0)) * Math.max(0, Number(it.precio_unitario || 0))).toFixed(2)
+          (
+            Math.max(0, Number(it.cantidad || 0)) *
+            Math.max(0, Number(it.precio_unitario || 0))
+          ).toFixed(2)
         )
       }))
       .filter((it) => it.producto);
 
     const sumaItems = itemsLimpias.reduce((acc, it) => acc + it.subtotal, 0);
     const montoNum = sumaItems > 0 ? Number(sumaItems.toFixed(2)) : Number(nuevoMov.monto || 0);
-    const cantAnimales = Math.max(0, Number(nuevoMov.cantidad_animales || 0));
-    const pesoFinal = Number(nuevoMov.peso_final_kg || 0);
     const tipoNorm = String(nuevoMov.tipo || 'COMPRA').toUpperCase();
     const movId = uuidv4();
 
     const descFinal =
       nuevoMov.descripcion.trim() ||
       (itemsLimpias.length > 0
-        ? `Factura con ${itemsLimpias.length} producto(s): ${itemsLimpias
-            .map((i) => `${i.cantidad} ${i.producto}`)
-            .join(', ')}`
+        ? `${tipoNorm}: ${itemsLimpias.map((i) => `${i.cantidad} ${i.producto}`).join(', ')}`
         : 'Movimiento financiero');
 
     try {
@@ -1881,11 +2110,8 @@ export default function App() {
         formData.append('tipo', tipoNorm);
         formData.append('categoria', nuevoMov.categoria);
         formData.append('descripcion', descFinal);
-        formData.append('cantidad_animales', String(cantAnimales));
-        formData.append('peso_final_kg', String(pesoFinal));
         formData.append('monto', String(montoNum));
         formData.append('fecha', nuevoMov.fecha);
-        formData.append('productos_detectados', JSON.stringify(nuevoMov.productos_detectados || []));
         formData.append('items_factura', JSON.stringify(itemsLimpias));
         if (nuevoMov.archivo) {
           formData.append('factura', nuevoMov.archivo);
@@ -1910,22 +2136,34 @@ export default function App() {
           tipo: tipoNorm,
           categoria: nuevoMov.categoria,
           descripcion: descFinal,
-          cantidad_animales: cantAnimales,
-          peso_final_kg: pesoFinal,
           monto: montoNum,
           fecha: nuevoMov.fecha,
           items_factura: itemsLimpias,
-          nombre_archivo: nuevoMov.archivo ? nuevoMov.archivo.name : null,
           pendiente_sync: true
         };
         setMovimientos((prev) => [movOffline, ...prev]);
         if (db.gastos) await db.gastos.put(movOffline);
       }
 
+      if (itemsLimpias.length > 0) {
+        const nuevosInsumos = itemsLimpias.map((it) => ({
+          id: uuidv4(),
+          nombre_insumo: it.producto,
+          categoria: nuevoMov.categoria || 'MANTENIMIENTO',
+          unidad: 'und',
+          cantidad_disponible: it.cantidad,
+          costo_unitario: it.precio_unitario,
+          fecha_actualizacion: nuevoMov.fecha
+        }));
+        const listaMant = [...nuevosInsumos, ...inventarioMantenimiento];
+        setInventarioMantenimiento(listaMant);
+        guardarSeguro('agro_inv_mantenimiento', JSON.stringify(listaMant));
+      }
+
       setNuevoMov({
         lote_id: '',
         tipo: 'COMPRA',
-        categoria: 'COMPRA_PRODUCTO',
+        categoria: 'MANTENIMIENTO',
         descripcion: '',
         texto_factura_ocr: '',
         productos_detectados: [],
@@ -1936,7 +2174,7 @@ export default function App() {
         fecha: new Date().toISOString().slice(0, 10),
         archivo: null
       });
-      setMensajeEstado('Factura con productos guardada en el área financiera.');
+      setMensajeEstado('Compra/gasto guardado y sumado al inventario de mantenimiento.');
     } catch (err) {
       setMensajeEstado(err.message);
     }
@@ -1989,7 +2227,7 @@ export default function App() {
             cantidad_derivada: '',
             precio_unitario: ''
           }));
-          setMensajeEstado(`Producto derivado "${nombreDer}" creado y disponible en Ventas.`);
+          setMensajeEstado(`Producto derivado "${nombreDer}" agregado al inventario producido.`);
           return;
         }
       }
@@ -2005,7 +2243,7 @@ export default function App() {
         cantidad_derivada: '',
         precio_unitario: ''
       }));
-      setMensajeEstado(`Producto derivado "${nombreDer}" creado y disponible en Ventas.`);
+      setMensajeEstado(`Producto derivado "${nombreDer}" agregado al inventario producido.`);
     } catch (err) {
       setMensajeEstado(err.message || 'Error al crear producto derivado');
     }
@@ -2125,35 +2363,41 @@ export default function App() {
   const opcionesProdAnimal =
     PRODUCCIONES_POR_ANIMAL[nuevoLote.tipo_animal] || PRODUCCIONES_POR_ANIMAL.Bovinos;
 
-  const facturasEmitidas = movimientos.filter(
-    (m) => String(m.tipo || '').toUpperCase() === 'FACTURA'
+  const totalesFacturaActual = calcularTotalesFacturaVenta(
+    facturaVenta.items_factura,
+    facturaVenta.iva_porcentaje
   );
 
-  return (
-    <div className="min-h-screen bg-slate-100 text-slate-800">
-      <style>{`
-        @media print {
-          body * { visibility: hidden; }
-          #documento-factura-imprimible, #documento-factura-imprimible * { visibility: visible; }
-          #documento-factura-imprimible {
-            position: fixed;
-            left: 0;
-            top: 0;
-            width: 100%;
-            box-shadow: none !important;
-            border: none !important;
-          }
-          .no-print { display: none !important; }
-        }
-      `}</style>
+  const itemsNavegacion = [
+    { id: 'control_lotes', label: '1. Control Diario y Lotes', visible: true },
+    { id: 'ventas', label: '2. Ventas y Facturas', visible: !esTecnico },
+    { id: 'inventario', label: '3. Inventario (Prod. y Mant.)', visible: true },
+    { id: 'reportes', label: '4. Reportes y Gráficas', visible: true },
+    { id: 'finanzas', label: '5. Compras, Gastos y Precios', visible: esAdmin },
+    { id: 'configuracion', label: '6. Empresa y Personal', visible: esAdmin }
+  ].filter((x) => x.visible);
 
-      <header className="bg-emerald-900 text-white px-4 py-3 shadow">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">AgroControl Pro</h1>
-            <p className="text-xs text-emerald-200">
-              {nombreUsuario} &bull; Rol: <span className="font-semibold">{rolUsuario}</span>
-            </p>
+  return (
+    <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col">
+      <header className="bg-emerald-900 text-white px-4 py-3 shadow sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMenuMovilAbierto((prev) => !prev)}
+              className="md:hidden px-2.5 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white text-sm font-bold"
+              aria-label="Abrir menú"
+            >
+              {menuMovilAbierto ? '✕' : '☰'}
+            </button>
+            <div>
+              <h1 className="text-base sm:text-lg font-bold tracking-tight">
+                {datosEmpresa.razon_social || 'AgroControl Pro'}
+              </h1>
+              <p className="text-[11px] text-emerald-200">
+                NIT: {datosEmpresa.nit} &bull; {nombreUsuario} ({rolUsuario})
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2162,7 +2406,7 @@ export default function App() {
                 online ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-slate-950'
               }`}
             >
-              {online ? 'En línea' : 'Modo Offline'}
+              {online ? 'En línea' : 'Offline'}
             </span>
 
             <button
@@ -2173,52 +2417,24 @@ export default function App() {
             >
               {sincronizando
                 ? 'Sincronizando...'
-                : `Sincronizar${totalPendientes > 0 ? ` (${totalPendientes})` : ''}`}
+                : `Sync${totalPendientes > 0 ? ` (${totalPendientes})` : ''}`}
             </button>
 
-            {!esTecnico && (
+            {esAdmin && (
               <button
                 type="button"
-                onClick={() => setVistaActiva('ventas')}
-                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                onClick={() =>
+                  exportarReporteContableExcel(
+                    `Reporte_${String(usuario?.empresa_id || 'AgroControl').slice(0, 8)}`,
+                    lotes,
+                    movimientos,
+                    seguimientos
+                  )
+                }
+                className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold"
               >
-                Ir a Ventas y Facturas
+                Excel
               </button>
-            )}
-
-            {esAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setMostrarModalTrabajador(true)}
-                  className="px-3 py-1.5 rounded-lg bg-white text-emerald-900 hover:bg-emerald-50 text-xs font-semibold"
-                >
-                  Equipo y Claves
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    exportarReporteContableExcel(
-                      `Reporte_${String(usuario?.empresa_id || 'AgroControl').slice(0, 8)}`,
-                      lotes,
-                      movimientos,
-                      seguimientos
-                    )
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold"
-                >
-                  Descargar Excel
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleResetearDatosEmpresa}
-                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                >
-                  Borrar Todo
-                </button>
-              </>
             )}
 
             <button
@@ -2230,1325 +2446,1252 @@ export default function App() {
             </button>
           </div>
         </div>
-      </header>
 
-      <nav className="bg-white border-b border-slate-200 px-4">
-        <div className="max-w-6xl mx-auto flex flex-wrap gap-5 text-sm font-semibold">
-          <button
-            type="button"
-            onClick={() => setVistaActiva('control_lotes')}
-            className={`py-3 border-b-2 ${
-              vistaActiva === 'control_lotes'
-                ? 'border-emerald-700 text-emerald-800'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            1. Control Diario y Lotes
-          </button>
-
-          {!esTecnico && (
-            <button
-              type="button"
-              onClick={() => setVistaActiva('ventas')}
-              className={`py-3 border-b-2 ${
-                vistaActiva === 'ventas'
-                  ? 'border-emerald-700 text-emerald-800'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              2. Ventas y Facturas
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setVistaActiva('derivados')}
-            className={`py-3 border-b-2 ${
-              vistaActiva === 'derivados'
-                ? 'border-emerald-700 text-emerald-800'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            3. Productos Derivados ({derivados.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setVistaActiva('reportes')}
-            className={`py-3 border-b-2 ${
-              vistaActiva === 'reportes'
-                ? 'border-emerald-700 text-emerald-800'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            4. Reportes y Gráficas
-          </button>
-
-          {esAdmin && (
-            <>
+        {menuMovilAbierto && (
+          <div className="md:hidden mt-3 pt-3 border-t border-emerald-800 flex flex-col gap-1">
+            {itemsNavegacion.map((item) => (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setVistaActiva('finanzas')}
-                className={`py-3 border-b-2 ${
-                  vistaActiva === 'finanzas'
-                    ? 'border-emerald-700 text-emerald-800'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                onClick={() => {
+                  setVistaActiva(item.id);
+                  setMenuMovilAbierto(false);
+                }}
+                className={`text-left px-3 py-2.5 rounded-lg text-sm font-semibold ${
+                  vistaActiva === item.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-emerald-100 hover:bg-emerald-800'
                 }`}
               >
-                5. Compras, Gastos y Precios
+                {item.label}
               </button>
-              <button
-                type="button"
-                onClick={() => setVistaActiva('temporales')}
-                className={`py-3 border-b-2 ${
-                  vistaActiva === 'temporales'
-                    ? 'border-emerald-700 text-emerald-800'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                6. Cuentas Temporales ({cuentasTemporales.length})
-              </button>
-            </>
-          )}
-        </div>
-      </nav>
-
-      <main className="max-w-6xl mx-auto p-4 space-y-6">
-        {mensajeEstado && (
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center justify-between">
-            <span>{mensajeEstado}</span>
-            <button
-              type="button"
-              onClick={() => setMensajeEstado('')}
-              className="text-emerald-700 font-bold ml-4"
-            >
-              &times;
-            </button>
+            ))}
           </div>
         )}
+      </header>
 
-        <section className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-            <p className="text-xs text-slate-500">Lotes Activos</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">{lotes.length}</p>
-          </div>
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-            <p className="text-xs text-slate-500">Animales Actuales</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">
-              {lotes.reduce(
-                (acc, l) => acc + Number(l.cantidad_actual ?? l.cantidad_inicial ?? 0),
-                0
-              )}
+      <div className="flex-1 max-w-7xl w-full mx-auto flex">
+        <aside className="hidden md:flex md:w-64 shrink-0 bg-white border-r border-slate-200 p-4 flex-col justify-between">
+          <nav className="space-y-1.5">
+            <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+              Navegación
             </p>
-          </div>
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-            <p className="text-xs text-slate-500">Ingresos por Ventas</p>
-            <p className="text-2xl font-bold text-emerald-700 mt-1">
-              ${totalIngresosVentas.toLocaleString()}
-            </p>
-          </div>
-          {esAdmin ? (
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-              <p className="text-xs text-slate-500">Balance Financiero</p>
-              <p
-                className={`text-2xl font-bold mt-1 ${
-                  balanceNeto >= 0 ? 'text-emerald-700' : 'text-red-600'
+            {itemsNavegacion.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setVistaActiva(item.id)}
+                className={`w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold transition ${
+                  vistaActiva === item.id
+                    ? 'bg-emerald-700 text-white shadow-sm'
+                    : 'text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                ${balanceNeto.toLocaleString()}
-              </p>
-            </div>
-          ) : (
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-              <p className="text-xs text-slate-500">Derivados Disponibles</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{derivados.length}</p>
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="mt-6 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+            <p className="font-bold text-slate-800">{datosEmpresa.razon_social}</p>
+            <p>NIT: {datosEmpresa.nit}</p>
+            <p className="text-[11px] text-slate-500">{datosEmpresa.regimen_iva}</p>
+          </div>
+        </aside>
+
+        <main className="flex-1 p-4 space-y-6 min-w-0">
+          {mensajeEstado && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center justify-between">
+              <span>{mensajeEstado}</span>
+              <button
+                type="button"
+                onClick={() => setMensajeEstado('')}
+                className="text-emerald-700 font-bold ml-4"
+              >
+                &times;
+              </button>
             </div>
           )}
-        </section>
 
-        {/* PESTAÑA 1: CONTROL DIARIO Y CREACIÓN DE LOTE */}
-        {vistaActiva === 'control_lotes' && (
-          <>
-            <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <form
-                onSubmit={(e) => handleRegistrarSeguimiento(e, null)}
-                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-bold text-slate-800">
-                    {esTecnico
-                      ? 'Registro de Sanidad y Medicamento'
-                      : 'Control Diario de Producción'}
-                  </h2>
-                  <span className="text-[11px] bg-emerald-50 text-emerald-800 px-2.5 py-1 rounded-full font-semibold">
-                    Suma directo al stock de venta
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Lote</label>
-                    <select
-                      value={nuevoSeg.lote_id}
-                      onChange={(e) => {
-                        const idSel = e.target.value;
-                        const loteSel = lotes.find((l) => l.id === idSel);
-                        const ctrls = obtenerControlesDisponiblesLote(loteSel);
-                        setNuevoSeg((prev) => ({
-                          ...prev,
-                          lote_id: idSel,
-                          tipo_registro: ctrls[0]?.value || prev.tipo_registro
-                        }));
-                      }}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="">Seleccionar lote...</option>
-                      {lotes.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.codigo} - {l.nombre} ({l.especie})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Tipo de Control del Lote
-                    </label>
-                    <select
-                      value={nuevoSeg.tipo_registro}
-                      onChange={(e) => setNuevoSeg({ ...nuevoSeg, tipo_registro: e.target.value })}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    >
-                      {controlesLoteActivo.map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {esFormularioSanidad ? (
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Medicamento / Tratamiento Aplicado
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={nuevoSeg.observaciones}
-                      onChange={(e) =>
-                        setNuevoSeg({ ...nuevoSeg, observaciones: e.target.value })
-                      }
-                      placeholder="Ej. Aplicación de vacuna o desparasitante"
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">
-                          Cantidad (Kg/L/Und)
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          required
-                          value={nuevoSeg.valor_principal}
-                          onChange={(e) =>
-                            setNuevoSeg({ ...nuevoSeg, valor_principal: e.target.value })
-                          }
-                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">
-                          Alimento (kg)
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={nuevoSeg.alimento_kg}
-                          onChange={(e) =>
-                            setNuevoSeg({ ...nuevoSeg, alimento_kg: e.target.value })
-                          }
-                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">
-                          + Ingreso / Nac.
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={nuevoSeg.ingresos_animales}
-                          onChange={(e) =>
-                            setNuevoSeg({ ...nuevoSeg, ingresos_animales: e.target.value })
-                          }
-                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">
-                          - Mortalidad
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={nuevoSeg.mortalidad}
-                          onChange={(e) =>
-                            setNuevoSeg({ ...nuevoSeg, mortalidad: e.target.value })
-                          }
-                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                    </div>
-
-                    <input
-                      type="text"
-                      value={nuevoSeg.observaciones}
-                      onChange={(e) =>
-                        setNuevoSeg({ ...nuevoSeg, observaciones: e.target.value })
-                      }
-                      placeholder="Observaciones del control diario"
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </>
+          <section className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+              <p className="text-xs text-slate-500">Lotes Activos</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{lotes.length}</p>
+            </div>
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+              <p className="text-xs text-slate-500">Animales Actuales</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">
+                {lotes.reduce(
+                  (acc, l) => acc + Number(l.cantidad_actual ?? l.cantidad_inicial ?? 0),
+                  0
                 )}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+              <p className="text-xs text-slate-500">Ventas y Facturas</p>
+              <p className="text-2xl font-bold text-emerald-700 mt-1">
+                ${totalIngresosVentas.toLocaleString()}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+              <p className="text-xs text-slate-500">
+                {esAdmin ? 'Balance Financiero' : 'Insumos Mantenimiento'}
+              </p>
+              <p
+                className={`text-2xl font-bold mt-1 ${
+                  esAdmin
+                    ? balanceNeto >= 0
+                      ? 'text-emerald-700'
+                      : 'text-red-600'
+                    : 'text-slate-900'
+                }`}
+              >
+                {esAdmin
+                  ? `$${balanceNeto.toLocaleString()}`
+                  : inventarioMantenimiento.length}
+              </p>
+            </div>
+          </section>
 
-                <button
-                  type="submit"
-                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
-                >
-                  Guardar Control Diario
-                </button>
-              </form>
-
-              {esAdmin ? (
+          {vistaActiva === 'control_lotes' && (
+            <>
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <form
-                  onSubmit={handleCrearLote}
+                  onSubmit={(e) => handleRegistrarSeguimiento(e, null)}
                   className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
                 >
-                  <h2 className="text-base font-bold text-slate-800">Crear Nuevo Lote</h2>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-bold text-slate-800">
+                      {esTecnico
+                        ? 'Registro de Sanidad y Medicamento'
+                        : 'Control Diario de Producción'}
+                    </h2>
+                    <span className="text-[11px] bg-emerald-50 text-emerald-800 px-2.5 py-1 rounded-full font-semibold">
+                      Suma al inventario producido
+                    </span>
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="bg-slate-100 rounded-xl px-3 py-2">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Código del lote
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Lote</label>
+                      <select
+                        value={nuevoSeg.lote_id}
+                        onChange={(e) => {
+                          const idSel = e.target.value;
+                          const loteSel = lotes.find((l) => l.id === idSel);
+                          const ctrls = obtenerControlesDisponiblesLote(loteSel);
+                          setNuevoSeg((prev) => ({
+                            ...prev,
+                            lote_id: idSel,
+                            tipo_registro: ctrls[0]?.value || prev.tipo_registro
+                          }));
+                        }}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      >
+                        <option value="">Seleccionar lote...</option>
+                        {lotes.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.codigo} - {l.nombre} ({l.especie})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Tipo de Control del Lote
+                      </label>
+                      <select
+                        value={nuevoSeg.tipo_registro}
+                        onChange={(e) =>
+                          setNuevoSeg({ ...nuevoSeg, tipo_registro: e.target.value })
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      >
+                        {controlesLoteActivo.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {esFormularioSanidad ? (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Medicamento / Tratamiento Aplicado
                       </label>
                       <input
                         type="text"
                         required
-                        placeholder="Ej. LOT-01"
-                        value={nuevoLote.codigo}
-                        onChange={(e) => setNuevoLote({ ...nuevoLote, codigo: e.target.value })}
-                        className="w-full bg-transparent text-sm font-medium focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="bg-slate-100 rounded-xl px-3 py-2">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Tipo de animal
-                      </label>
-                      <select
-                        value={nuevoLote.tipo_animal}
-                        onChange={(e) => handleCambiarTipoAnimal(e.target.value)}
-                        className="w-full bg-transparent text-sm font-medium focus:outline-none"
-                      >
-                        <option value="Gallinas">Gallinas</option>
-                        <option value="Bovinos">Bovinos</option>
-                        <option value="Porcinos">Porcinos</option>
-                        <option value="Ovinos_Caprinos">Ovinos / Caprinos</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="bg-slate-100 rounded-xl px-3 py-2">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Cantidad de animales
-                      </label>
-                      <input
-                        type="number"
-                        required
-                        min="1"
-                        placeholder="Cantidad de animales"
-                        value={nuevoLote.cantidad_inicial}
+                        value={nuevoSeg.observaciones}
                         onChange={(e) =>
-                          setNuevoLote({ ...nuevoLote, cantidad_inicial: e.target.value })
+                          setNuevoSeg({ ...nuevoSeg, observaciones: e.target.value })
                         }
-                        className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                        placeholder="Ej. Aplicación de vacuna o desparasitante"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       />
                     </div>
-
-                    <div className="bg-slate-100 rounded-xl px-3 py-2">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Peso promedio del lote (kg)
-                      </label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        placeholder="Ej. 1.8 o 240"
-                        value={nuevoLote.peso_promedio_kg}
-                        onChange={(e) =>
-                          setNuevoLote({ ...nuevoLote, peso_promedio_kg: e.target.value })
-                        }
-                        className="w-full bg-transparent text-sm font-medium focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="bg-slate-100 rounded-xl p-3 space-y-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      ¿Se compró el lote o se sacó de lotes ya existentes?
-                    </label>
-                    <div className="flex flex-wrap gap-4 text-xs font-medium">
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="origen_lote"
-                          checked={nuevoLote.origen_tipo === 'COMPRA'}
-                          onChange={() => setNuevoLote({ ...nuevoLote, origen_tipo: 'COMPRA' })}
-                        />
-                        Se compró el lote
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="origen_lote"
-                          checked={nuevoLote.origen_tipo === 'LOTES_EXISTENTES'}
-                          onChange={() =>
-                            setNuevoLote({ ...nuevoLote, origen_tipo: 'LOTES_EXISTENTES' })
-                          }
-                        />
-                        Se sacó de uno o varios lotes existentes
-                      </label>
-                    </div>
-
-                    {nuevoLote.origen_tipo === 'COMPRA' ? (
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        placeholder="Precio de compra del lote ($)"
-                        value={nuevoLote.costo_compra_total}
-                        onChange={(e) =>
-                          setNuevoLote({ ...nuevoLote, costo_compra_total: e.target.value })
-                        }
-                        className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
-                      />
-                    ) : (
-                      <div className="space-y-2">
-                        {nuevoLote.extracciones.map((ext, idx) => (
-                          <div key={idx} className="grid grid-cols-2 gap-2">
-                            <select
-                              value={ext.lote_origen_id}
-                              onChange={(e) => {
-                                const copia = [...nuevoLote.extracciones];
-                                copia[idx] = { ...copia[idx], lote_origen_id: e.target.value };
-                                setNuevoLote({ ...nuevoLote, extracciones: copia });
-                              }}
-                              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                            >
-                              <option value="">Lote origen...</option>
-                              {lotes.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                  {l.codigo} ({l.cantidad_actual ?? l.cantidad_inicial} disp)
-                                </option>
-                              ))}
-                            </select>
-                            <input
-                              type="number"
-                              min="1"
-                              placeholder="Cantidad a sacar"
-                              value={ext.cantidad}
-                              onChange={(e) => {
-                                const copia = [...nuevoLote.extracciones];
-                                copia[idx] = { ...copia[idx], cantidad: e.target.value };
-                                setNuevoLote({ ...nuevoLote, extracciones: copia });
-                              }}
-                              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                            />
-                          </div>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setNuevoLote((prev) => ({
-                              ...prev,
-                              extracciones: [...prev.extracciones, { lote_origen_id: '', cantidad: '' }]
-                            }))
-                          }
-                          className="text-xs font-semibold text-emerald-700 hover:underline"
-                        >
-                          + Agregar otro lote origen
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="bg-slate-100 rounded-xl p-3 space-y-1.5">
-                    <p className="text-xs font-semibold text-slate-700">
-                      ¿Qué producción puede dar este lote? ({nuevoLote.tipo_animal})
-                    </p>
-                    <div className="flex flex-wrap gap-3 text-xs">
-                      {opcionesProdAnimal.map((op) => (
-                        <label
-                          key={op.value}
-                          className="inline-flex items-center gap-1.5 font-medium cursor-pointer"
-                        >
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Cantidad (Kg/L/Und)
+                          </label>
                           <input
-                            type="checkbox"
-                            checked={nuevoLote.producciones.includes(op.value)}
-                            onChange={() => toggleProduccionLote(op.value)}
+                            type="number"
+                            step="any"
+                            required
+                            value={nuevoSeg.valor_principal}
+                            onChange={(e) =>
+                              setNuevoSeg({ ...nuevoSeg, valor_principal: e.target.value })
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                           />
-                          {op.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Alimento (kg)
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            value={nuevoSeg.alimento_kg}
+                            onChange={(e) =>
+                              setNuevoSeg({ ...nuevoSeg, alimento_kg: e.target.value })
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            + Ingreso / Nac.
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={nuevoSeg.ingresos_animales}
+                            onChange={(e) =>
+                              setNuevoSeg({ ...nuevoSeg, ingresos_animales: e.target.value })
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            - Mortalidad
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={nuevoSeg.mortalidad}
+                            onChange={(e) =>
+                              setNuevoSeg({ ...nuevoSeg, mortalidad: e.target.value })
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={nuevoSeg.observaciones}
+                        onChange={(e) =>
+                          setNuevoSeg({ ...nuevoSeg, observaciones: e.target.value })
+                        }
+                        placeholder="Observaciones del control diario"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </>
+                  )}
 
                   <button
                     type="submit"
-                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 rounded-lg text-sm"
+                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
                   >
-                    Crear Lote
+                    Guardar Control Diario
                   </button>
                 </form>
-              ) : (
-                <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex flex-col justify-center">
-                  <h2 className="text-base font-bold text-slate-800 mb-1">
-                    {esTecnico ? 'Panel Técnico Veterinario' : 'Panel de Operario'}
-                  </h2>
-                  <p className="text-sm text-slate-600">
-                    Registra aquí la producción diaria del lote y luego pasa a la pestaña{' '}
-                    <strong>2. Ventas y Facturas</strong> para vender productos o crear facturas.
-                  </p>
-                </div>
-              )}
-            </section>
 
-            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h2 className="text-base font-bold text-slate-800">Lotes Registrados</h2>
-                {!esTecnico && (
-                  <button
-                    type="button"
-                    onClick={() => setVistaActiva('ventas')}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                {esAdmin ? (
+                  <form
+                    onSubmit={handleCrearLote}
+                    className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
                   >
-                    Ir a Ventas y Facturas
-                  </button>
-                )}
-              </div>
+                    <h2 className="text-base font-bold text-slate-800">Crear Nuevo Lote</h2>
 
-              {lotes.length === 0 ? (
-                <p className="text-sm text-slate-500">No hay lotes registrados aún.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="border-b text-xs uppercase text-slate-500">
-                      <tr>
-                        <th className="py-2 pr-4">Código</th>
-                        <th className="py-2 pr-4">Nombre / Animal</th>
-                        <th className="py-2 pr-4">Animales</th>
-                        <th className="py-2 pr-4">Peso Prom.</th>
-                        <th className="py-2">Acción</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {lotes.map((lote) => (
-                        <tr
-                          key={lote.id}
-                          onClick={() => setLoteSeleccionadoId(lote.id)}
-                          className="hover:bg-emerald-50/60 cursor-pointer transition"
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="bg-slate-100 rounded-xl px-3 py-2">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Código del lote
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ej. LOT-01"
+                          value={nuevoLote.codigo}
+                          onChange={(e) => setNuevoLote({ ...nuevoLote, codigo: e.target.value })}
+                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="bg-slate-100 rounded-xl px-3 py-2">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Tipo de animal
+                        </label>
+                        <select
+                          value={nuevoLote.tipo_animal}
+                          onChange={(e) => handleCambiarTipoAnimal(e.target.value)}
+                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
                         >
-                          <td className="py-2.5 pr-4 font-semibold text-emerald-900">
-                            {lote.codigo}
-                          </td>
-                          <td className="py-2.5 pr-4">
-                            {lote.nombre}{' '}
-                            <span className="text-xs text-slate-500">({lote.especie})</span>
-                          </td>
-                          <td className="py-2.5 pr-4 font-medium">
-                            {lote.cantidad_actual ?? lote.cantidad_inicial} /{' '}
-                            {lote.cantidad_inicial}
-                          </td>
-                          <td className="py-2.5 pr-4">
-                            {Number(lote.peso_promedio_kg || lote.peso_inicial_animal_kg || 0)} kg
-                          </td>
-                          <td className="py-2.5 space-x-1.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setLoteSeleccionadoId(lote.id);
-                              }}
-                              className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
-                            >
-                              Ver gráfica
-                            </button>
-                            {esAdmin && (
+                          <option value="Gallinas">Gallinas</option>
+                          <option value="Bovinos">Bovinos</option>
+                          <option value="Porcinos">Porcinos</option>
+                          <option value="Ovinos_Caprinos">Ovinos / Caprinos</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="bg-slate-100 rounded-xl px-3 py-2">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Cantidad de animales
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min="1"
+                          placeholder="Cantidad de animales"
+                          value={nuevoLote.cantidad_inicial}
+                          onChange={(e) =>
+                            setNuevoLote({ ...nuevoLote, cantidad_inicial: e.target.value })
+                          }
+                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="bg-slate-100 rounded-xl px-3 py-2">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Peso promedio del lote (kg)
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="Ej. 1.8 o 240"
+                          value={nuevoLote.peso_promedio_kg}
+                          onChange={(e) =>
+                            setNuevoLote({ ...nuevoLote, peso_promedio_kg: e.target.value })
+                          }
+                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="bg-slate-100 rounded-xl p-3 space-y-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        ¿Se compró el lote o se sacó de lotes ya existentes?
+                      </label>
+                      <div className="flex flex-wrap gap-4 text-xs font-medium">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="origen_lote"
+                            checked={nuevoLote.origen_tipo === 'COMPRA'}
+                            onChange={() =>
+                              setNuevoLote({ ...nuevoLote, origen_tipo: 'COMPRA' })
+                            }
+                          />
+                          Se compró el lote
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="origen_lote"
+                            checked={nuevoLote.origen_tipo === 'LOTES_EXISTENTES'}
+                            onChange={() =>
+                              setNuevoLote({ ...nuevoLote, origen_tipo: 'LOTES_EXISTENTES' })
+                            }
+                          />
+                          Se sacó de lotes existentes
+                        </label>
+                      </div>
+
+                      {nuevoLote.origen_tipo === 'COMPRA' ? (
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="Precio de compra del lote ($)"
+                          value={nuevoLote.costo_compra_total}
+                          onChange={(e) =>
+                            setNuevoLote({ ...nuevoLote, costo_compra_total: e.target.value })
+                          }
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+                        />
+                      ) : (
+                        <div className="space-y-2">
+                          {nuevoLote.extracciones.map((ext, idx) => (
+                            <div key={idx} className="grid grid-cols-2 gap-2">
+                              <select
+                                value={ext.lote_origen_id}
+                                onChange={(e) => {
+                                  const copia = [...nuevoLote.extracciones];
+                                  copia[idx] = { ...copia[idx], lote_origen_id: e.target.value };
+                                  setNuevoLote({ ...nuevoLote, extracciones: copia });
+                                }}
+                                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                              >
+                                <option value="">Lote origen...</option>
+                                {lotes.map((l) => (
+                                  <option key={l.id} value={l.id}>
+                                    {l.codigo} ({l.cantidad_actual ?? l.cantidad_inicial} disp)
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                min="1"
+                                placeholder="Cantidad a sacar"
+                                value={ext.cantidad}
+                                onChange={(e) => {
+                                  const copia = [...nuevoLote.extracciones];
+                                  copia[idx] = { ...copia[idx], cantidad: e.target.value };
+                                  setNuevoLote({ ...nuevoLote, extracciones: copia });
+                                }}
+                                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-slate-100 rounded-xl p-3 space-y-1.5">
+                      <p className="text-xs font-semibold text-slate-700">
+                        ¿Qué producción puede dar este lote? ({nuevoLote.tipo_animal})
+                      </p>
+                      <div className="flex flex-wrap gap-3 text-xs">
+                        {opcionesProdAnimal.map((op) => (
+                          <label
+                            key={op.value}
+                            className="inline-flex items-center gap-1.5 font-medium cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={nuevoLote.producciones.includes(op.value)}
+                              onChange={() => toggleProduccionLote(op.value)}
+                            />
+                            {op.label}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 rounded-lg text-sm"
+                    >
+                      Crear Lote
+                    </button>
+                  </form>
+                ) : (
+                  <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex flex-col justify-center">
+                    <h2 className="text-base font-bold text-slate-800 mb-1">
+                      {esTecnico ? 'Panel Técnico Veterinario' : 'Panel de Operario'}
+                    </h2>
+                    <p className="text-sm text-slate-600">
+                      Registra la producción diaria y usa la barra lateral para ir a{' '}
+                      <strong>2. Ventas y Facturas</strong> o <strong>3. Inventario</strong>.
+                    </p>
+                  </div>
+                )}
+              </section>
+
+              <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+                <h2 className="text-base font-bold text-slate-800 mb-3">Lotes Registrados</h2>
+                {lotes.length === 0 ? (
+                  <p className="text-sm text-slate-500">No hay lotes registrados aún.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="border-b text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="py-2 pr-4">Código</th>
+                          <th className="py-2 pr-4">Nombre / Animal</th>
+                          <th className="py-2 pr-4">Animales</th>
+                          <th className="py-2 pr-4">Peso Prom.</th>
+                          <th className="py-2">Acción</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {lotes.map((lote) => (
+                          <tr
+                            key={lote.id}
+                            onClick={() => setLoteSeleccionadoId(lote.id)}
+                            className="hover:bg-emerald-50/60 cursor-pointer transition"
+                          >
+                            <td className="py-2.5 pr-4 font-semibold text-emerald-900">
+                              {lote.codigo}
+                            </td>
+                            <td className="py-2.5 pr-4">
+                              {lote.nombre}{' '}
+                              <span className="text-xs text-slate-500">({lote.especie})</span>
+                            </td>
+                            <td className="py-2.5 pr-4 font-medium">
+                              {lote.cantidad_actual ?? lote.cantidad_inicial} /{' '}
+                              {lote.cantidad_inicial}
+                            </td>
+                            <td className="py-2.5 pr-4">
+                              {Number(lote.peso_promedio_kg || lote.peso_inicial_animal_kg || 0)} kg
+                            </td>
+                            <td className="py-2.5 space-x-1.5">
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleEliminarLote(lote.id);
+                                  setLoteSeleccionadoId(lote.id);
                                 }}
-                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
                               >
-                                Eliminar
+                                Gráfica
                               </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </>
-        )}
-
-        {/* PESTAÑA 2: VENTAS Y FACTURAS (OPERARIO Y ADMIN) */}
-        {vistaActiva === 'ventas' && !esTecnico && (
-          <section className="bg-white rounded-2xl p-6 shadow-sm border border-emerald-200 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-              <div>
-                <h2 className="text-lg font-bold text-emerald-900">
-                  Módulo de Ventas y Creación de Facturas
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Vende productos de lotes o derivados, y crea facturas con inventario y precios del administrador.
-                </p>
-              </div>
-              <span
-                className={`text-xs font-bold px-3 py-1.5 rounded-full ${
-                  sobrepasaDisponible
-                    ? 'bg-red-100 text-red-800'
-                    : 'bg-emerald-100 text-emerald-900'
-                }`}
-              >
-                Precio unitario: ${precioVentaActual.toLocaleString()} &bull; Total venta:{' '}
-                {sobrepasaDisponible ? 'BLOQUEADO ($0)' : `$${valorAPagar.toLocaleString()}`}
-              </span>
-            </div>
-
-            <form onSubmit={handleVenderProducto} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Tipo de Producto a Vender
-                  </label>
-                  <select
-                    value={ventaProducto.producto_tipo}
-                    onChange={(e) =>
-                      setVentaProducto({
-                        ...ventaProducto,
-                        producto_tipo: e.target.value,
-                        cantidad_producto: '',
-                        peso_final_kg: ''
-                      })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium"
-                  >
-                    <option value="HUEVO">Huevos del Lote</option>
-                    <option value="LECHE">Leche del Lote</option>
-                    <option value="CARNE">Carne del Lote</option>
-                    <option value="DERIVADO">Producto Derivado ({derivados.length})</option>
-                  </select>
-                </div>
-
-                {esVentaDerivado ? (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Producto Derivado
-                    </label>
-                    <select
-                      value={ventaProducto.derivado_id}
-                      onChange={(e) =>
-                        setVentaProducto({ ...ventaProducto, derivado_id: e.target.value })
-                      }
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    >
-                      {derivados.length === 0 ? (
-                        <option value="">Sin derivados creados</option>
-                      ) : (
-                        derivados.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.nombre_derivado} — Disp: {d.cantidad_derivada} {d.unidad} ($
-                            {Number(d.precio_unitario || 0).toLocaleString()})
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Lote de Origen
-                    </label>
-                    <select
-                      value={ventaProducto.lote_id}
-                      onChange={(e) =>
-                        setVentaProducto({ ...ventaProducto, lote_id: e.target.value })
-                      }
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    >
-                      <option value="">Seleccionar lote...</option>
-                      {lotes.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.codigo} - {l.nombre} ({l.especie})
-                        </option>
-                      ))}
-                    </select>
+                              {esAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleEliminarLote(lote.id);
+                                  }}
+                                  className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                >
+                                  Eliminar
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 )}
+              </section>
+            </>
+          )}
 
+          {vistaActiva === 'ventas' && !esTecnico && (
+            <section className="bg-white rounded-2xl p-6 shadow-sm border border-emerald-200 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Cantidad a Vender (Disp: {dispVentaActual.disponible}
-                    {esVentaDerivado && derivadoSeleccionado
-                      ? ` ${derivadoSeleccionado.unidad}`
-                      : ''}
-                    )
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.01"
-                    required
-                    value={ventaProducto.cantidad_producto}
-                    onChange={(e) =>
-                      setVentaProducto({ ...ventaProducto, cantidad_producto: e.target.value })
-                    }
-                    placeholder="Ej. 30"
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-
-              {!esVentaDerivado && loteVentaIdActivo && (
-                <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-700 flex flex-wrap gap-4">
-                  <span>
-                    Producido en control diario: <strong>{dispVentaActual.producido}</strong>
-                  </span>
-                  <span>
-                    Ya vendido: <strong>{dispVentaActual.vendido}</strong>
-                  </span>
-                  <span className="text-emerald-800 font-bold">
-                    Disponible para venta: {dispVentaActual.disponible}
-                  </span>
-                  <span>
-                    Precio en lote: L ${preciosLoteVenta.precio_leche.toLocaleString()} / H $
-                    {preciosLoteVenta.precio_huevo.toLocaleString()} / C $
-                    {preciosLoteVenta.precio_carne_kg.toLocaleString()}
-                  </span>
-                </div>
-              )}
-
-              {!esVentaDerivado && ventaProducto.producto_tipo === 'CARNE' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Animales a Descontar del Lote
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={ventaProducto.cantidad_animales}
-                      onChange={(e) =>
-                        setVentaProducto({ ...ventaProducto, cantidad_animales: e.target.value })
-                      }
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Peso Final Registrado (Kg)
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={ventaProducto.peso_final_kg}
-                      onChange={(e) =>
-                        setVentaProducto({ ...ventaProducto, peso_final_kg: e.target.value })
-                      }
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {sobrepasaDisponible && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-semibold">
-                  Cantidad bloqueada: supera lo disponible ({dispVentaActual.disponible}).
-                </div>
-              )}
-
-              <input
-                type="text"
-                value={ventaProducto.descripcion}
-                onChange={(e) =>
-                  setVentaProducto({ ...ventaProducto, descripcion: e.target.value })
-                }
-                placeholder="Observación o cliente de la venta"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-              />
-
-              <button
-                type="submit"
-                disabled={sobrepasaDisponible}
-                className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white font-bold py-2.5 rounded-lg text-sm"
-              >
-                {sobrepasaDisponible
-                  ? 'Venta bloqueada (excede disponible)'
-                  : `Confirmar Venta por $${valorAPagar.toLocaleString()}`}
-              </button>
-            </form>
-
-            {/* Crear Factura de Venta (Múltiples Productos conectados a Inventario y Precios del Admin) */}
-            <form
-              onSubmit={handleCrearFacturaVenta}
-              className="mt-6 pt-6 border-t border-slate-200 space-y-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Crear Factura de Venta (Múltiples Productos)
-                  </h3>
+                  <h2 className="text-lg font-bold text-emerald-900">
+                    Ventas Directas y Facturación
+                  </h2>
                   <p className="text-xs text-slate-500">
-                    Selecciona productos de tu inventario disponible; toma el precio configurado por el administrador y valida stock.
+                    Conectado al inventario disponible y a los precios configurados por el administrador.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    actualizarItemsFacturaVenta([
-                      ...facturaVenta.items_factura,
-                      {
-                        origen_key: '',
-                        producto: '',
-                        producto_tipo: '',
-                        lote_id: '',
-                        derivado_id: '',
-                        disponible_ref: null,
-                        cantidad: '1',
-                        precio_unitario: ''
-                      }
-                    ])
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                <span
+                  className={`text-xs font-bold px-3 py-1.5 rounded-full ${
+                    sobrepasaDisponible
+                      ? 'bg-red-100 text-red-800'
+                      : 'bg-emerald-100 text-emerald-900'
+                  }`}
                 >
-                  + Agregar otro producto
-                </button>
+                  Precio unitario: ${precioVentaActual.toLocaleString()} &bull; Total venta:{' '}
+                  {sobrepasaDisponible ? 'BLOQUEADO ($0)' : `$${valorAPagar.toLocaleString()}`}
+                </span>
               </div>
 
-              {/* Datos del cliente en Colombia */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    No. Factura
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={facturaVenta.numero_factura}
-                    onChange={(e) =>
-                      setFacturaVenta({ ...facturaVenta, numero_factura: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold"
-                  />
-                </div>
+              <form onSubmit={handleVenderProducto} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Tipo de Producto
+                    </label>
+                    <select
+                      value={ventaProducto.producto_tipo}
+                      onChange={(e) =>
+                        setVentaProducto({
+                          ...ventaProducto,
+                          producto_tipo: e.target.value,
+                          cantidad_producto: '',
+                          peso_final_kg: ''
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium"
+                    >
+                      <option value="HUEVO">Huevos del Lote</option>
+                      <option value="LECHE">Leche del Lote</option>
+                      <option value="CARNE">Carne del Lote</option>
+                      <option value="DERIVADO">Producto Derivado ({derivados.length})</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Cliente / Razón Social
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nombre o empresa del cliente"
-                    value={facturaVenta.cliente_nombre}
-                    onChange={(e) =>
-                      setFacturaVenta({ ...facturaVenta, cliente_nombre: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    NIT / Cédula Cliente
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ej. 900.456.789-1 o CC"
-                    value={facturaVenta.cliente_nit}
-                    onChange={(e) =>
-                      setFacturaVenta({ ...facturaVenta, cliente_nit: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Fecha de Emisión
-                  </label>
-                  <input
-                    type="date"
-                    value={facturaVenta.fecha}
-                    onChange={(e) =>
-                      setFacturaVenta({ ...facturaVenta, fecha: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Forma de Pago
-                  </label>
-                  <select
-                    value={facturaVenta.forma_pago}
-                    onChange={(e) =>
-                      setFacturaVenta({ ...facturaVenta, forma_pago: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  >
-                    <option value="CONTADO">Contado</option>
-                    <option value="CREDITO">Crédito</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Medio de Pago (DIAN)
-                  </label>
-                  <select
-                    value={facturaVenta.medio_pago}
-                    onChange={(e) =>
-                      setFacturaVenta({ ...facturaVenta, medio_pago: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  >
-                    <option value="EFECTIVO">Efectivo</option>
-                    <option value="TRANSFERENCIA">Transferencia / Nequi / Bancolombia</option>
-                    <option value="TARJETA">Tarjeta Débito / Crédito</option>
-                    <option value="CHEQUE">Cheque</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Tarifa IVA (%)
-                  </label>
-                  <select
-                    value={facturaVenta.iva_porcentaje}
-                    onChange={(e) =>
-                      actualizarItemsFacturaVenta(facturaVenta.items_factura, e.target.value)
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  >
-                    <option value="0">0% (Exento / Excluido)</option>
-                    <option value="5">5% (Bienes agropecuarios)</option>
-                    <option value="19">19% (Tarifa general)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Ítems desde Inventario Disponible */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
-                {opcionesInventarioFactura.length === 0 && (
-                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
-                    No hay stock disponible en lotes o derivados aún. Registra producción en{' '}
-                    <strong>1. Control Diario y Lotes</strong> o crea un derivado primero.
-                  </p>
-                )}
-
-                {itemsFacturaConValidacion.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className={`grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2 rounded-lg ${
-                      item.excede ? 'bg-red-50 border border-red-300' : 'bg-white border border-slate-200'
-                    }`}
-                  >
-                    <div className="sm:col-span-5">
-                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                        Producto de Inventario Disponible
+                  {esVentaDerivado ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Producto Derivado
                       </label>
                       <select
-                        required
-                        value={item.origen_key}
-                        onChange={(e) => handleSeleccionarItemInventario(idx, e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium"
+                        value={ventaProducto.derivado_id}
+                        onChange={(e) =>
+                          setVentaProducto({ ...ventaProducto, derivado_id: e.target.value })
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       >
-                        <option value="">Seleccionar producto en stock...</option>
-                        {opcionesInventarioFactura.map((op) => (
-                          <option key={op.key} value={op.key}>
-                            {op.label}
+                        {derivados.length === 0 ? (
+                          <option value="">Sin derivados creados</option>
+                        ) : (
+                          derivados.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.nombre_derivado} — Disp: {d.cantidad_derivada} {d.unidad} ($
+                              {Number(d.precio_unitario || 0).toLocaleString()})
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Lote de Origen
+                      </label>
+                      <select
+                        value={ventaProducto.lote_id}
+                        onChange={(e) =>
+                          setVentaProducto({ ...ventaProducto, lote_id: e.target.value })
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      >
+                        <option value="">Seleccionar lote...</option>
+                        {lotes.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.codigo} - {l.nombre} ({l.especie})
                           </option>
                         ))}
                       </select>
                     </div>
+                  )}
 
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                        Cant.{' '}
-                        {item.disponible_actual !== null && item.disponible_actual !== undefined
-                          ? `(Máx ${item.disponible_actual})`
-                          : ''}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Cantidad (Disp: {dispVentaActual.disponible}
+                      {esVentaDerivado && derivadoSeleccionado
+                        ? ` ${derivadoSeleccionado.unidad}`
+                        : ''}
+                      )
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.01"
+                      required
+                      value={ventaProducto.cantidad_producto}
+                      onChange={(e) =>
+                        setVentaProducto({ ...ventaProducto, cantidad_producto: e.target.value })
+                      }
+                      placeholder="Ej. 30"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                {!esVentaDerivado && loteVentaIdActivo && (
+                  <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-700 flex flex-wrap gap-4">
+                    <span>
+                      Producido: <strong>{dispVentaActual.producido}</strong>
+                    </span>
+                    <span>
+                      Salida/Vendido: <strong>{dispVentaActual.vendido}</strong>
+                    </span>
+                    <span className="text-emerald-800 font-bold">
+                      Disponible: {dispVentaActual.disponible}
+                    </span>
+                    <span>
+                      Precios lote: L ${preciosLoteVenta.precio_leche.toLocaleString()} / H $
+                      {preciosLoteVenta.precio_huevo.toLocaleString()} / C $
+                      {preciosLoteVenta.precio_carne_kg.toLocaleString()}
+                    </span>
+                  </div>
+                )}
+
+                {!esVentaDerivado && ventaProducto.producto_tipo === 'CARNE' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Animales a Descontar
                       </label>
                       <input
                         type="number"
-                        step="any"
-                        min="0.01"
-                        required
-                        value={item.cantidad}
-                        onChange={(e) => {
-                          const copia = [...facturaVenta.items_factura];
-                          copia[idx] = { ...copia[idx], cantidad: e.target.value };
-                          actualizarItemsFacturaVenta(copia);
-                        }}
-                        className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                        min="1"
+                        value={ventaProducto.cantidad_animales}
+                        onChange={(e) =>
+                          setVentaProducto({
+                            ...ventaProducto,
+                            cantidad_animales: e.target.value
+                          })
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       />
                     </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                        Precio Admin ($)
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Peso Final (Kg)
                       </label>
                       <input
                         type="number"
                         step="any"
                         min="0"
-                        required
-                        value={item.precio_unitario}
-                        onChange={(e) => {
-                          const copia = [...facturaVenta.items_factura];
-                          copia[idx] = { ...copia[idx], precio_unitario: e.target.value };
-                          actualizarItemsFacturaVenta(copia);
-                        }}
-                        className="w-full bg-slate-100 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                        value={ventaProducto.peso_final_kg}
+                        onChange={(e) =>
+                          setVentaProducto({ ...ventaProducto, peso_final_kg: e.target.value })
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       />
                     </div>
+                  </div>
+                )}
 
-                    <div className="sm:col-span-3 flex items-center justify-between text-xs font-semibold text-slate-700 px-1 pt-3 sm:pt-4">
-                      <span>
-                        {item.excede ? (
-                          <span className="text-red-700">Excede stock</span>
-                        ) : (
-                          `Sub: $${item.subtotal.toLocaleString()}`
-                        )}
-                      </span>
-                      {facturaVenta.items_factura.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const copia = facturaVenta.items_factura.filter((_, i) => i !== idx);
+                <input
+                  type="text"
+                  value={ventaProducto.descripcion}
+                  onChange={(e) =>
+                    setVentaProducto({ ...ventaProducto, descripcion: e.target.value })
+                  }
+                  placeholder="Observación o cliente de la venta"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+
+                <button
+                  type="submit"
+                  disabled={sobrepasaDisponible}
+                  className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white font-bold py-2.5 rounded-lg text-sm"
+                >
+                  {sobrepasaDisponible
+                    ? 'Venta bloqueada (excede disponible)'
+                    : `Confirmar Venta por $${valorAPagar.toLocaleString()}`}
+                </button>
+              </form>
+
+              <form
+                onSubmit={handleCrearFacturaVenta}
+                className="pt-6 border-t border-slate-200 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Crear Factura para Cliente (Descuenta Inventario)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Selecciona productos del inventario disponible; el precio unitario se carga automáticamente según lo fijado por el administrador.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      actualizarItemsFacturaVenta([
+                        ...facturaVenta.items_factura,
+                        {
+                          origen_key: '',
+                          producto: '',
+                          producto_tipo: '',
+                          lote_id: '',
+                          derivado_id: '',
+                          mantenimiento_id: '',
+                          disponible_ref: null,
+                          cantidad: '1',
+                          precio_unitario: ''
+                        }
+                      ])
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                  >
+                    + Agregar producto
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      N° Factura
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={facturaVenta.numero_factura}
+                      onChange={(e) =>
+                        setFacturaVenta({ ...facturaVenta, numero_factura: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Cliente / Razón Social
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nombre del cliente"
+                      value={facturaVenta.cliente_nombre}
+                      onChange={(e) =>
+                        setFacturaVenta({ ...facturaVenta, cliente_nombre: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      NIT / C.C. Cliente
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ej. 800.111.222-3 o CC"
+                      value={facturaVenta.cliente_nit}
+                      onChange={(e) =>
+                        setFacturaVenta({ ...facturaVenta, cliente_nit: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Fecha Expedición
+                    </label>
+                    <input
+                      type="date"
+                      value={facturaVenta.fecha}
+                      onChange={(e) =>
+                        setFacturaVenta({ ...facturaVenta, fecha: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Forma de Pago
+                    </label>
+                    <select
+                      value={facturaVenta.forma_pago}
+                      onChange={(e) =>
+                        setFacturaVenta({ ...facturaVenta, forma_pago: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    >
+                      <option value="CONTADO">Contado</option>
+                      <option value="CREDITO">Crédito</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Medio de Pago
+                    </label>
+                    <select
+                      value={facturaVenta.medio_pago}
+                      onChange={(e) =>
+                        setFacturaVenta({ ...facturaVenta, medio_pago: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    >
+                      <option value="EFECTIVO">Efectivo</option>
+                      <option value="TRANSFERENCIA">Transferencia Bancaria</option>
+                      <option value="TARJETA">Tarjeta Débito / Crédito</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      IVA (%)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="19"
+                      step="any"
+                      value={facturaVenta.iva_porcentaje}
+                      onChange={(e) =>
+                        actualizarItemsFacturaVenta(facturaVenta.items_factura, e.target.value)
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                  {facturaVenta.items_factura.map((item, idx) => {
+                    const cantNum = Number(item.cantidad || 0);
+                    const precioNum = Number(item.precio_unitario || 0);
+                    const sub = cantNum * precioNum;
+                    const excedeStock =
+                      item.disponible_ref !== null &&
+                      item.disponible_ref !== undefined &&
+                      cantNum > Number(item.disponible_ref);
+
+                    return (
+                      <div
+                        key={idx}
+                        className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center bg-white p-2.5 rounded-lg border border-slate-200"
+                      >
+                        <select
+                          value={item.origen_key || ''}
+                          onChange={(e) => handleSeleccionarItemInventarioFactura(idx, e.target.value)}
+                          className="sm:col-span-2 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="">Elegir de inventario disponible...</option>
+                          {opcionesInventarioFactura.map((op) => (
+                            <option key={op.key} value={op.key}>
+                              {op.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.01"
+                          required
+                          placeholder="Cantidad"
+                          value={item.cantidad}
+                          onChange={(e) => {
+                            const copia = [...facturaVenta.items_factura];
+                            copia[idx] = { ...copia[idx], cantidad: e.target.value };
                             actualizarItemsFacturaVenta(copia);
                           }}
-                          className="text-red-600 font-bold hover:underline"
+                          className={`border rounded-lg px-2.5 py-1.5 text-xs ${
+                            excedeStock ? 'border-red-500 bg-red-50' : 'border-slate-300'
+                          }`}
+                        />
+
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          required
+                          readOnly={Boolean(item.origen_key)}
+                          placeholder="Precio ($)"
+                          value={item.precio_unitario}
+                          onChange={(e) => {
+                            const copia = [...facturaVenta.items_factura];
+                            copia[idx] = { ...copia[idx], precio_unitario: e.target.value };
+                            actualizarItemsFacturaVenta(copia);
+                          }}
+                          className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 font-semibold"
+                        />
+
+                        <div className="flex items-center justify-between text-xs font-semibold text-slate-700 px-1">
+                          <span className={excedeStock ? 'text-red-600' : ''}>
+                            {excedeStock
+                              ? `Máx: ${item.disponible_ref}`
+                              : `$${sub.toLocaleString()}`}
+                          </span>
+                          {facturaVenta.items_factura.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const copia = facturaVenta.items_factura.filter((_, i) => i !== idx);
+                                actualizarItemsFacturaVenta(copia);
+                              }}
+                              className="text-red-600 font-bold"
+                            >
+                              Quitar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>
+                    Subtotal: <strong>${totalesFacturaActual.subtotal.toLocaleString()}</strong>
+                  </span>
+                  <span>
+                    IVA ({totalesFacturaActual.ivaPct}%):{' '}
+                    <strong>${totalesFacturaActual.ivaMonto.toLocaleString()}</strong>
+                  </span>
+                  <span className="text-sm font-bold text-emerald-950">
+                    Total Factura: ${totalesFacturaActual.total.toLocaleString()}
+                  </span>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-lg text-sm"
+                >
+                  Emitir Factura, Descontar Inventario y Ver Documento
+                </button>
+              </form>
+
+              <div className="pt-4 border-t border-slate-200 space-y-2">
+                <h4 className="text-sm font-bold text-slate-800">Facturas Emitidas</h4>
+                {movimientos.filter((m) => String(m.tipo || '').toUpperCase() === 'FACTURA')
+                  .length === 0 ? (
+                  <p className="text-xs text-slate-500">Aún no se han emitido facturas.</p>
+                ) : (
+                  <div className="divide-y">
+                    {movimientos
+                      .filter((m) => String(m.tipo || '').toUpperCase() === 'FACTURA')
+                      .map((fac) => (
+                        <div
+                          key={fac.id}
+                          className="py-2.5 flex items-center justify-between gap-3 text-sm"
                         >
-                          Quitar
-                        </button>
-                      )}
-                    </div>
+                          <div>
+                            <p className="font-semibold text-slate-900">{fac.descripcion}</p>
+                            <p className="text-xs text-slate-500">
+                              Fecha: {fac.fecha} &bull; Total: $
+                              {Number(fac.monto || 0).toLocaleString()}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => abrirDocumentoDeMovimiento(fac)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                          >
+                            Ver Factura
+                          </button>
+                        </div>
+                      ))}
                   </div>
-                ))}
+                )}
               </div>
+            </section>
+          )}
 
-              {facturaTieneStockExcedido && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-semibold">
-                  Bloqueado: la cantidad solicitada en uno de los ítems supera el inventario disponible.
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 text-xs">
-                <div className="space-y-0.5">
-                  <p className="text-slate-600">
-                    Emisor: <strong>{datosEmpresa.razon_social}</strong> (NIT: {datosEmpresa.nit})
-                  </p>
-                  <p className="text-slate-500">{datosEmpresa.resolucion_dian}</p>
-                </div>
-                <div className="text-right space-y-0.5">
-                  <p>
-                    Subtotal: <strong>${subtotalFacturaActual.toLocaleString()}</strong>
-                  </p>
-                  <p>
-                    IVA ({facturaVenta.iva_porcentaje}%):{' '}
-                    <strong>${valorIvaFacturaActual.toLocaleString()}</strong>
-                  </p>
-                  <p className="text-sm font-bold text-emerald-900">
-                    Total Factura: ${totalFacturaActual.toLocaleString()}
+          {vistaActiva === 'inventario' && (
+            <section className="space-y-6">
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-emerald-200 space-y-4">
+                <div>
+                  <h2 className="text-base font-bold text-emerald-900">
+                    1. Inventario Producido (Lotes y Derivados)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Lo generado en control diario menos lo vendido o facturado, más productos derivados.
                   </p>
                 </div>
-              </div>
 
-              <button
-                type="submit"
-                disabled={facturaTieneStockExcedido}
-                className="w-full bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-bold py-2.5 rounded-lg text-sm"
-              >
-                {facturaTieneStockExcedido
-                  ? 'Factura bloqueada (supera stock disponible)'
-                  : `Emitir Factura y Ver Documento ($${totalFacturaActual.toLocaleString()})`}
-              </button>
-            </form>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {lotes.map((l) => {
+                    const dispH = calcularDisponibleLote(l.id, 'HUEVO');
+                    const dispL = calcularDisponibleLote(l.id, 'LECHE');
+                    const dispC = calcularDisponibleLote(l.id, 'CARNE');
+                    const pLote = obtenerPreciosDeLote(l.id);
 
-            {/* Historial rápido de Facturas Emitidas */}
-            {facturasEmitidas.length > 0 && (
-              <div className="mt-6 pt-5 border-t border-slate-200 space-y-2">
-                <h4 className="text-sm font-bold text-slate-800">
-                  Facturas Emitidas ({facturasEmitidas.length})
-                </h4>
-                <div className="divide-y border rounded-xl bg-slate-50/50">
-                  {facturasEmitidas.map((fac) => (
-                    <div
-                      key={fac.id}
-                      className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <p className="font-bold text-slate-900">
-                          {fac.numero_factura || 'FACTURA'} &bull;{' '}
-                          {fac.cliente_nombre || fac.descripcion}
+                    return (
+                      <div
+                        key={l.id}
+                        className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 space-y-1.5 text-xs"
+                      >
+                        <p className="font-bold text-sm text-slate-900">
+                          {l.codigo} — {l.nombre} ({l.especie})
                         </p>
-                        <p className="text-slate-500">
-                          Fecha: {fac.fecha} &bull; Total:{' '}
-                          <strong className="text-emerald-800">
-                            ${Number(fac.monto || 0).toLocaleString()}
-                          </strong>
+                        <p>
+                          Huevos disp.: <strong>{dispH.disponible}</strong> und (Precio: $
+                          {pLote.precio_huevo.toLocaleString()})
+                        </p>
+                        <p>
+                          Leche disp.: <strong>{dispL.disponible}</strong> L (Precio: $
+                          {pLote.precio_leche.toLocaleString()})
+                        </p>
+                        <p>
+                          Carne disp.: <strong>{dispC.disponible}</strong> kg (Precio: $
+                          {pLote.precio_carne_kg.toLocaleString()})
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setFacturaVisible(fac)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
-                      >
-                        Ver Factura / PDF
-                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 space-y-3">
+                  <h3 className="text-sm font-bold text-slate-800">
+                    Crear Producto Derivado (Queso, Yogur, Cortes)
+                  </h3>
+                  <form
+                    onSubmit={handleCrearDerivado}
+                    className="grid grid-cols-1 sm:grid-cols-5 gap-2.5"
+                  >
+                    <select
+                      value={nuevoDerivado.lote_origen_id}
+                      onChange={(e) =>
+                        setNuevoDerivado({ ...nuevoDerivado, lote_origen_id: e.target.value })
+                      }
+                      className="border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                    >
+                      <option value="">Lote origen...</option>
+                      {lotes.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.codigo} - {l.nombre}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nombre derivado"
+                      value={nuevoDerivado.nombre_derivado}
+                      onChange={(e) =>
+                        setNuevoDerivado({ ...nuevoDerivado, nombre_derivado: e.target.value })
+                      }
+                      className="border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.01"
+                      required
+                      placeholder="Cantidad"
+                      value={nuevoDerivado.cantidad_derivada}
+                      onChange={(e) =>
+                        setNuevoDerivado({ ...nuevoDerivado, cantidad_derivada: e.target.value })
+                      }
+                      className="border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      required
+                      placeholder="Precio unitario ($)"
+                      value={nuevoDerivado.precio_unitario}
+                      onChange={(e) =>
+                        setNuevoDerivado({ ...nuevoDerivado, precio_unitario: e.target.value })
+                      }
+                      className="border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg px-3 py-2 text-xs"
+                    >
+                      + Guardar Derivado
+                    </button>
+                  </form>
+
+                  {derivados.length > 0 && (
+                    <div className="divide-y border rounded-xl px-3">
+                      {derivados.map((d) => (
+                        <div key={d.id} className="py-2 flex justify-between items-center text-xs">
+                          <span>
+                            <strong>{d.nombre_derivado}</strong> — Stock:{' '}
+                            <strong>
+                              {d.cantidad_derivada} {d.unidad}
+                            </strong>
+                          </span>
+                          <span className="font-semibold text-emerald-800">
+                            ${Number(d.precio_unitario || 0).toLocaleString()} / {d.unidad}
+                          </span>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
               </div>
-            )}
-          </section>
-        )}
 
-        {/* PESTAÑA 3: PRODUCTOS DERIVADOS */}
-        {vistaActiva === 'derivados' && (
-          <section className="space-y-6">
-            <form
-              onSubmit={handleCrearDerivado}
-              className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
-            >
-              <h2 className="text-base font-bold text-slate-800">
-                Crear Producto Derivado (Queso, Yogur, Cortes, Empacados)
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-amber-300 space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Lote de Origen
-                  </label>
-                  <select
-                    value={nuevoDerivado.lote_origen_id}
-                    onChange={(e) =>
-                      setNuevoDerivado({ ...nuevoDerivado, lote_origen_id: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  >
-                    <option value="">Seleccionar lote...</option>
-                    {lotes.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.codigo} - {l.nombre}
-                      </option>
-                    ))}
-                  </select>
+                  <h2 className="text-base font-bold text-amber-950">
+                    2. Inventario para Mantenimiento de la Granja
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Insumos, concentrados, sanidad, desinfectantes, cercas y materiales de mantenimiento.
+                  </p>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Insumo Base
-                  </label>
-                  <select
-                    value={nuevoDerivado.insumo_base}
+                <form
+                  onSubmit={handleAgregarMantenimiento}
+                  className="grid grid-cols-1 sm:grid-cols-5 gap-2.5"
+                >
+                  <input
+                    type="text"
+                    required
+                    placeholder="Insumo (ej. Concentrado, Cal, Alambre)"
+                    value={nuevoMantenimiento.nombre_insumo}
                     onChange={(e) =>
-                      setNuevoDerivado({ ...nuevoDerivado, insumo_base: e.target.value })
+                      setNuevoMantenimiento({
+                        ...nuevoMantenimiento,
+                        nombre_insumo: e.target.value
+                      })
                     }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  >
-                    <option value="LECHE">Leche (L)</option>
-                    <option value="CARNE">Carne (Kg)</option>
-                    <option value="HUEVO">Huevos (Und)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Cantidad de Insumo Usada
-                  </label>
+                    className="sm:col-span-2 border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
                   <input
                     type="number"
                     step="any"
                     min="0.01"
                     required
-                    placeholder="Ej. 50"
-                    value={nuevoDerivado.cantidad_insumo}
+                    placeholder="Cantidad"
+                    value={nuevoMantenimiento.cantidad}
                     onChange={(e) =>
-                      setNuevoDerivado({ ...nuevoDerivado, cantidad_insumo: e.target.value })
+                      setNuevoMantenimiento({ ...nuevoMantenimiento, cantidad: e.target.value })
                     }
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
                   />
-                </div>
-              </div>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="Costo unitario ($)"
+                    value={nuevoMantenimiento.costo_unitario}
+                    onChange={(e) =>
+                      setNuevoMantenimiento({
+                        ...nuevoMantenimiento,
+                        costo_unitario: e.target.value
+                      })
+                    }
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-lg px-3 py-2 text-xs"
+                  >
+                    + Agregar Insumo
+                  </button>
+                </form>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Nombre derivado (ej. Queso)"
-                  value={nuevoDerivado.nombre_derivado}
-                  onChange={(e) =>
-                    setNuevoDerivado({ ...nuevoDerivado, nombre_derivado: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  min="0.01"
-                  required
-                  placeholder="Cantidad producida"
-                  value={nuevoDerivado.cantidad_derivada}
-                  onChange={(e) =>
-                    setNuevoDerivado({ ...nuevoDerivado, cantidad_derivada: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <select
-                  value={nuevoDerivado.unidad}
-                  onChange={(e) => setNuevoDerivado({ ...nuevoDerivado, unidad: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="kg">kg</option>
-                  <option value="L">Litros (L)</option>
-                  <option value="und">Unidades (und)</option>
-                </select>
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  required
-                  placeholder="Precio venta unitario ($)"
-                  value={nuevoDerivado.precio_unitario}
-                  onChange={(e) =>
-                    setNuevoDerivado({ ...nuevoDerivado, precio_unitario: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
-              >
-                Guardar Derivado y Habilitar en Ventas
-              </button>
-            </form>
-
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-2">
-              <h3 className="text-base font-bold text-slate-800">
-                Stock de Derivados ({derivados.length})
-              </h3>
-              {derivados.length === 0 ? (
-                <p className="text-sm text-slate-500">Aún no hay productos derivados creados.</p>
-              ) : (
-                <div className="divide-y">
-                  {derivados.map((d) => (
-                    <div key={d.id} className="py-2.5 flex justify-between items-center text-sm">
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {d.nombre_derivado} — Stock: {d.cantidad_derivada} {d.unidad}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Precio: ${Number(d.precio_unitario || 0).toLocaleString()} / {d.unidad}{' '}
-                          &bull; Base: {d.cantidad_insumo} {d.insumo_base}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setVentaProducto((prev) => ({
-                            ...prev,
-                            producto_tipo: 'DERIVADO',
-                            derivado_id: d.id
-                          }));
-                          setVistaActiva('ventas');
-                        }}
-                        className="px-3 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
+                {inventarioMantenimiento.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No hay insumos registrados en el inventario de mantenimiento.
+                  </p>
+                ) : (
+                  <div className="divide-y border rounded-xl px-3">
+                    {inventarioMantenimiento.map((m) => (
+                      <div
+                        key={m.id}
+                        className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                       >
-                        Vender
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* PESTAÑA 4: REPORTES Y GRÁFICAS */}
-        {vistaActiva === 'reportes' && (
-          <section className="space-y-6">
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
-              <h2 className="text-base font-bold text-slate-800">Reporte por Lotes</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {lotes.map((l) => {
-                  const dispHuevo = calcularDisponibleLote(l.id, 'HUEVO');
-                  const dispLeche = calcularDisponibleLote(l.id, 'LECHE');
-                  const dispCarne = calcularDisponibleLote(l.id, 'CARNE');
-
-                  return (
-                    <div
-                      key={l.id}
-                      className="border border-slate-200 rounded-xl p-4 space-y-2 bg-slate-50/50"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-bold text-slate-900">
-                          {l.codigo} — {l.nombre}{' '}
-                          <span className="text-xs font-normal text-slate-500">({l.especie})</span>
-                        </h3>
+                        <div>
+                          <p className="font-bold text-slate-900">{m.nombre_insumo}</p>
+                          <p className="text-slate-500">
+                            Disponible:{' '}
+                            <strong className="text-amber-900">
+                              {m.cantidad_disponible} {m.unidad}
+                            </strong>{' '}
+                            &bull; Costo: ${Number(m.costo_unitario || 0).toLocaleString()} /{' '}
+                            {m.unidad}
+                          </p>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => setLoteSeleccionadoId(l.id)}
-                          className="text-xs font-semibold text-emerald-700 hover:underline"
+                          onClick={() => handleConsumirMantenimiento(m, 1)}
+                          className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white font-semibold"
                         >
-                          Ver gráfica
+                          Usar 1 {m.unidad}
                         </button>
                       </div>
-                      <p className="text-xs text-slate-600">
-                        Disponible venta — Huevos: <strong>{dispHuevo.disponible}</strong> / Leche:{' '}
-                        <strong>{dispLeche.disponible} L</strong> / Carne:{' '}
-                        <strong>{dispCarne.disponible} kg</strong>
-                      </p>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
+            </section>
+          )}
 
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+          {vistaActiva === 'reportes' && (
+            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h2 className="text-base font-bold text-slate-800">Reportes y Registros</h2>
               {seguimientos.length === 0 ? (
                 <p className="text-sm text-slate-500">No hay reportes registrados.</p>
@@ -3585,266 +3728,133 @@ export default function App() {
                   ))}
                 </div>
               )}
-            </div>
-          </section>
-        )}
+            </section>
+          )}
 
-        {/* PESTAÑA 5: COMPRAS, GASTOS, PRECIOS Y DATOS LEGALES (ADMIN) */}
-        {vistaActiva === 'finanzas' && esAdmin && (
-          <section className="space-y-6">
-            {/* Datos legales de la empresa emisora (Colombia) */}
-            <form
-              onSubmit={handleGuardarDatosEmpresa}
-              className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
-            >
-              <div>
-                <h2 className="text-base font-bold text-slate-800">
-                  Datos Legales de la Empresa Emisora (Facturación Colombia)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Esta información aparece en el encabezado y pie legal de todas las facturas emitidas.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Razón Social / Nombre Empresa"
-                  value={datosEmpresa.razon_social}
-                  onChange={(e) =>
-                    setDatosEmpresa({ ...datosEmpresa, razon_social: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="NIT (ej. 900.123.456-7)"
-                  value={datosEmpresa.nit}
-                  onChange={(e) => setDatosEmpresa({ ...datosEmpresa, nit: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Teléfono / Celular"
-                  value={datosEmpresa.telefono}
-                  onChange={(e) =>
-                    setDatosEmpresa({ ...datosEmpresa, telefono: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Dirección y Ciudad / Departamento"
-                  value={datosEmpresa.direccion}
-                  onChange={(e) =>
-                    setDatosEmpresa({ ...datosEmpresa, direccion: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Resolución DIAN y Rango Autorizado"
-                  value={datosEmpresa.resolucion_dian}
-                  onChange={(e) =>
-                    setDatosEmpresa({ ...datosEmpresa, resolucion_dian: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Régimen IVA / Calidad Tributaria"
-                  value={datosEmpresa.regimen_iva}
-                  onChange={(e) =>
-                    setDatosEmpresa({ ...datosEmpresa, regimen_iva: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-4 py-2 rounded-lg text-sm"
+          {vistaActiva === 'finanzas' && esAdmin && (
+            <section className="space-y-6">
+              <form
+                onSubmit={handleGuardarPreciosLote}
+                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
               >
-                Guardar Datos Legales de la Empresa
-              </button>
-            </form>
-
-            <form
-              onSubmit={handleGuardarPreciosLote}
-              className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
-            >
-              <h2 className="text-base font-bold text-slate-800">Precios de Venta por Lote</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <select
-                  value={lotePrecioId}
-                  onChange={(e) => setLotePrecioId(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium"
+                <h2 className="text-base font-bold text-slate-800">Precios de Venta por Lote</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <select
+                    value={lotePrecioId}
+                    onChange={(e) => setLotePrecioId(e.target.value)}
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium"
+                  >
+                    <option value="">Seleccionar lote...</option>
+                    {lotes.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.codigo} - {l.nombre} ({l.especie})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="Precio Leche ($/L)"
+                    value={formPrecioLote.precio_leche}
+                    onChange={(e) =>
+                      setFormPrecioLote({ ...formPrecioLote, precio_leche: e.target.value })
+                    }
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="Precio Huevo ($/und)"
+                    value={formPrecioLote.precio_huevo}
+                    onChange={(e) =>
+                      setFormPrecioLote({ ...formPrecioLote, precio_huevo: e.target.value })
+                    }
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="Precio Carne ($/kg)"
+                    value={formPrecioLote.precio_carne_kg}
+                    onChange={(e) =>
+                      setFormPrecioLote({ ...formPrecioLote, precio_carne_kg: e.target.value })
+                    }
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-4 py-2 rounded-lg text-sm"
                 >
-                  <option value="">Seleccionar lote...</option>
-                  {lotes.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.codigo} - {l.nombre} ({l.especie})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  placeholder="Precio Leche ($/L)"
-                  value={formPrecioLote.precio_leche}
-                  onChange={(e) =>
-                    setFormPrecioLote({ ...formPrecioLote, precio_leche: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  placeholder="Precio Huevo ($/und)"
-                  value={formPrecioLote.precio_huevo}
-                  onChange={(e) =>
-                    setFormPrecioLote({ ...formPrecioLote, precio_huevo: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  placeholder="Precio Carne ($/kg)"
-                  value={formPrecioLote.precio_carne_kg}
-                  onChange={(e) =>
-                    setFormPrecioLote({ ...formPrecioLote, precio_carne_kg: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-4 py-2 rounded-lg text-sm"
+                  Guardar Precios del Lote
+                </button>
+              </form>
+
+              <form
+                onSubmit={handleRegistrarMovimiento}
+                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4"
               >
-                Guardar Precios del Lote
-              </button>
-            </form>
+                <h2 className="text-base font-bold text-slate-800">
+                  Registrar Compra o Gasto de Mantenimiento
+                </h2>
 
-            <form
-              onSubmit={handleRegistrarMovimiento}
-              className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4"
-            >
-              <h2 className="text-base font-bold text-slate-800">
-                Registrar Compra o Gasto con Múltiples Productos
-              </h2>
-
-              <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-2">
-                <label className="block text-xs font-bold text-emerald-900">
-                  Cargar Factura de Compra (detecta monto, tipo de gasto y productos)
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <select
+                    value={nuevoMov.tipo}
+                    onChange={(e) => setNuevoMov({ ...nuevoMov, tipo: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  >
+                    <option value="COMPRA">COMPRA</option>
+                    <option value="GASTO">GASTO</option>
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Categoría"
+                    value={nuevoMov.categoria}
+                    onChange={(e) => setNuevoMov({ ...nuevoMov, categoria: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
                   <input
                     type="file"
                     accept="image/*,.pdf,.txt"
-                    onChange={(e) => handleSeleccionarFactura(e.target.files?.[0] || null)}
+                    onChange={(e) => handleSeleccionarFacturaCompra(e.target.files?.[0] || null)}
                     className="text-xs text-slate-700"
                   />
-                  <input
-                    type="text"
-                    placeholder="O pega texto de la factura para detectar automáticamente"
-                    value={nuevoMov.texto_factura_ocr}
-                    onChange={(e) => {
-                      const txt = e.target.value;
-                      const det = analizarFacturaLocal(txt, nuevoMov.archivo?.name || '');
-                      setNuevoMov((prev) => ({
-                        ...prev,
-                        texto_factura_ocr: txt,
-                        categoria: det.tipo_gasto || prev.categoria,
-                        monto: det.monto_detectado > 0 ? String(det.monto_detectado) : prev.monto,
-                        productos_detectados: det.productos_detectados
-                      }));
-                    }}
-                    className="border border-slate-300 bg-white rounded-lg px-3 py-1.5 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <select
-                  value={nuevoMov.tipo}
-                  onChange={(e) => {
-                    const t = e.target.value;
-                    setNuevoMov({
-                      ...nuevoMov,
-                      tipo: t,
-                      categoria: t === 'COMPRA' ? 'COMPRA_PRODUCTO' : 'ALIMENTO'
-                    });
-                  }}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="COMPRA">COMPRA</option>
-                  <option value="GASTO">GASTO</option>
-                </select>
-
-                <select
-                  value={nuevoMov.lote_id}
-                  onChange={(e) => setNuevoMov({ ...nuevoMov, lote_id: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="">Seleccionar lote...</option>
-                  {lotes.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.codigo} - {l.nombre}
-                    </option>
-                  ))}
-                </select>
-
-                <input
-                  type="text"
-                  required
-                  placeholder="Tipo de gasto / categoría"
-                  value={nuevoMov.categoria}
-                  onChange={(e) => setNuevoMov({ ...nuevoMov, categoria: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700">
-                    Productos en la Compra ({nuevoMov.items_factura.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      actualizarItemsFactura([
-                        ...nuevoMov.items_factura,
-                        { producto: '', cantidad: '1', precio_unitario: '' }
-                      ])
-                    }
-                    className="text-xs font-bold text-emerald-700 hover:underline"
-                  >
-                    + Agregar otro producto
-                  </button>
                 </div>
 
-                {nuevoMov.items_factura.map((item, idx) => {
-                  const sub = Number(item.cantidad || 0) * Number(item.precio_unitario || 0);
-                  return (
-                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700">
+                      Insumos / Productos ({nuevoMov.items_factura.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        actualizarItemsFacturaCompra([
+                          ...nuevoMov.items_factura,
+                          { producto: '', cantidad: '1', precio_unitario: '' }
+                        ])
+                      }
+                      className="text-xs font-bold text-emerald-700 hover:underline"
+                    >
+                      + Agregar ítem
+                    </button>
+                  </div>
+
+                  {nuevoMov.items_factura.map((item, idx) => (
+                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         type="text"
-                        placeholder="Producto (ej. Concentrado, Sal, Vacuna)"
+                        placeholder="Nombre del insumo"
                         value={item.producto}
                         onChange={(e) => {
                           const copia = [...nuevoMov.items_factura];
                           copia[idx] = { ...copia[idx], producto: e.target.value };
-                          actualizarItemsFactura(copia);
+                          actualizarItemsFacturaCompra(copia);
                         }}
                         className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
                       />
@@ -3857,7 +3867,7 @@ export default function App() {
                         onChange={(e) => {
                           const copia = [...nuevoMov.items_factura];
                           copia[idx] = { ...copia[idx], cantidad: e.target.value };
-                          actualizarItemsFactura(copia);
+                          actualizarItemsFacturaCompra(copia);
                         }}
                         className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
                       />
@@ -3870,346 +3880,445 @@ export default function App() {
                         onChange={(e) => {
                           const copia = [...nuevoMov.items_factura];
                           copia[idx] = { ...copia[idx], precio_unitario: e.target.value };
-                          actualizarItemsFactura(copia);
+                          actualizarItemsFacturaCompra(copia);
                         }}
                         className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
                       />
-                      <div className="flex items-center justify-between text-xs font-semibold text-slate-700 px-1">
-                        <span>Sub: ${sub.toLocaleString()}</span>
-                        {nuevoMov.items_factura.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const copia = nuevoMov.items_factura.filter((_, i) => i !== idx);
-                              actualizarItemsFactura(copia);
-                            }}
-                            className="text-red-600 font-bold"
-                          >
-                            Quitar
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Descripción general"
-                  value={nuevoMov.descripcion}
-                  onChange={(e) => setNuevoMov({ ...nuevoMov, descripcion: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  required
-                  placeholder="Valor total ($)"
-                  value={nuevoMov.monto}
-                  onChange={(e) => setNuevoMov({ ...nuevoMov, monto: e.target.value })}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
-              >
-                Guardar Compra / Gasto
-              </button>
-            </form>
-
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
-              <h2 className="text-base font-bold text-slate-800">
-                Historial de Facturas, Ventas y Movimientos
-              </h2>
-              {movimientos.length === 0 ? (
-                <p className="text-sm text-slate-500">No hay movimientos financieros aún.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="border-b text-xs uppercase text-slate-500">
-                      <tr>
-                        <th className="py-2 pr-4">Fecha</th>
-                        <th className="py-2 pr-4">Tipo / Categoría</th>
-                        <th className="py-2 pr-4">Descripción</th>
-                        <th className="py-2 pr-4">Monto</th>
-                        <th className="py-2">Acción</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {movimientos.map((m) => {
-                        const esIngreso = ['VENTA', 'FACTURA'].includes(
-                          String(m.tipo || '').toUpperCase()
-                        );
-                        const esFactura = String(m.tipo || '').toUpperCase() === 'FACTURA';
-                        return (
-                          <tr key={m.id}>
-                            <td className="py-2.5 pr-4">{m.fecha}</td>
-                            <td className="py-2.5 pr-4 font-semibold">
-                              {m.tipo} • {m.categoria}
-                            </td>
-                            <td className="py-2.5 pr-4">{m.descripcion}</td>
-                            <td
-                              className={`py-2.5 pr-4 font-semibold ${
-                                esIngreso ? 'text-emerald-700' : 'text-red-600'
-                              }`}
-                            >
-                              {esIngreso ? '+' : '-'}${Number(m.monto || 0).toLocaleString()}
-                            </td>
-                            <td className="py-2.5 space-x-1.5">
-                              {esFactura && (
-                                <button
-                                  type="button"
-                                  onClick={() => setFacturaVisible(m)}
-                                  className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
-                                >
-                                  Ver Factura
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleEliminarMovimiento(m.id)}
-                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                              >
-                                Eliminar
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* PESTAÑA 6: CUENTAS TEMPORALES */}
-        {vistaActiva === 'temporales' && esAdmin && (
-          <section className="space-y-6">
-            <form
-              onSubmit={handleCrearCuentaTemporal}
-              className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
-            >
-              <h2 className="text-base font-bold text-slate-800">
-                Crear Cuenta Temporal (Días o Meses)
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Nombre del trabajador temporal"
-                  value={nuevaCuentaTemp.nombre}
-                  onChange={(e) =>
-                    setNuevaCuentaTemp({ ...nuevaCuentaTemp, nombre: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="email"
-                  required
-                  placeholder="Correo de acceso"
-                  value={nuevaCuentaTemp.email}
-                  onChange={(e) =>
-                    setNuevaCuentaTemp({ ...nuevaCuentaTemp, email: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <select
-                  value={nuevaCuentaTemp.rol}
-                  onChange={(e) =>
-                    setNuevaCuentaTemp({ ...nuevaCuentaTemp, rol: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="OPERARIO">OPERARIO</option>
-                  <option value="TECNICO">TECNICO</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  placeholder="Duración (ej. 15)"
-                  value={nuevaCuentaTemp.duracion_cantidad}
-                  onChange={(e) =>
-                    setNuevaCuentaTemp({
-                      ...nuevaCuentaTemp,
-                      duracion_cantidad: e.target.value
-                    })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <select
-                  value={nuevaCuentaTemp.duracion_tipo}
-                  onChange={(e) =>
-                    setNuevaCuentaTemp({ ...nuevaCuentaTemp, duracion_tipo: e.target.value })
-                  }
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="DIAS">Días</option>
-                  <option value="MESES">Meses</option>
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-4 py-2 rounded-lg text-sm"
-              >
-                Crear Cuenta Temporal
-              </button>
-            </form>
-
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
-              <h3 className="text-base font-bold text-slate-800">Cuentas Temporales</h3>
-              {cuentasTemporales.length === 0 ? (
-                <p className="text-sm text-slate-500">No hay cuentas temporales creadas.</p>
-              ) : (
-                <div className="divide-y">
-                  {cuentasTemporales.map((c) => (
-                    <div
-                      key={c.id}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
-                    >
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {c.nombre} ({c.email}) — <span className="text-emerald-700">{c.rol}</span>
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Vigencia: {c.duracion_cantidad} {c.duracion_tipo.toLowerCase()} &bull;
-                          Vence: {String(c.vence_en || '').slice(0, 10)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleEliminarCuentaTemporal(c.id)}
-                        className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                      >
-                        Eliminar Cuenta
-                      </button>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          </section>
-        )}
-      </main>
 
-      {/* MODAL DOCUMENTO DE FACTURA DE VENTA (IMPRIMIBLE / PDF) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Descripción"
+                    value={nuevoMov.descripcion}
+                    onChange={(e) => setNuevoMov({ ...nuevoMov, descripcion: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    placeholder="Monto total ($)"
+                    value={nuevoMov.monto}
+                    onChange={(e) => setNuevoMov({ ...nuevoMov, monto: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
+                >
+                  Guardar Movimiento
+                </button>
+              </form>
+
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+                <h2 className="text-base font-bold text-slate-800">Movimientos Contables</h2>
+                {movimientos.length === 0 ? (
+                  <p className="text-sm text-slate-500">No hay movimientos financieros aún.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="border-b text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="py-2 pr-4">Fecha</th>
+                          <th className="py-2 pr-4">Tipo</th>
+                          <th className="py-2 pr-4">Descripción</th>
+                          <th className="py-2 pr-4">Monto</th>
+                          <th className="py-2">Acción</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {movimientos.map((m) => {
+                          const esIngreso = ['VENTA', 'FACTURA'].includes(
+                            String(m.tipo || '').toUpperCase()
+                          );
+                          return (
+                            <tr key={m.id}>
+                              <td className="py-2.5 pr-4">{m.fecha}</td>
+                              <td className="py-2.5 pr-4 font-semibold">{m.tipo}</td>
+                              <td className="py-2.5 pr-4">{m.descripcion}</td>
+                              <td
+                                className={`py-2.5 pr-4 font-semibold ${
+                                  esIngreso ? 'text-emerald-700' : 'text-red-600'
+                                }`}
+                              >
+                                {esIngreso ? '+' : '-'}${Number(m.monto || 0).toLocaleString()}
+                              </td>
+                              <td className="py-2.5 space-x-1.5">
+                                {String(m.tipo || '').toUpperCase() === 'FACTURA' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirDocumentoDeMovimiento(m)}
+                                    className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
+                                  >
+                                    Factura
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleEliminarMovimiento(m.id)}
+                                  className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                >
+                                  Eliminar
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {vistaActiva === 'configuracion' && esAdmin && (
+            <section className="space-y-6">
+              <form
+                onSubmit={handleGuardarConfigEmpresa}
+                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4"
+              >
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Información Legal de la Empresa (Facturación Colombia)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Estos datos se alimentan desde tu cuenta y se imprimen en cada factura creada.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Nombre o Razón Social
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={datosEmpresa.razon_social}
+                      onChange={(e) =>
+                        setDatosEmpresa({ ...datosEmpresa, razon_social: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">NIT</label>
+                    <input
+                      type="text"
+                      required
+                      value={datosEmpresa.nit}
+                      onChange={(e) =>
+                        setDatosEmpresa({ ...datosEmpresa, nit: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Dirección y Ciudad/Departamento
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={datosEmpresa.direccion}
+                      onChange={(e) =>
+                        setDatosEmpresa({ ...datosEmpresa, direccion: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Teléfono / Contacto
+                    </label>
+                    <input
+                      type="text"
+                      value={datosEmpresa.telefono}
+                      onChange={(e) =>
+                        setDatosEmpresa({ ...datosEmpresa, telefono: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Resolución / Numeración
+                    </label>
+                    <input
+                      type="text"
+                      value={datosEmpresa.resolucion_dian}
+                      onChange={(e) =>
+                        setDatosEmpresa({ ...datosEmpresa, resolucion_dian: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Calidad / Régimen IVA
+                    </label>
+                    <input
+                      type="text"
+                      value={datosEmpresa.regimen_iva}
+                      onChange={(e) =>
+                        setDatosEmpresa({ ...datosEmpresa, regimen_iva: e.target.value })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-4 py-2 rounded-lg text-sm"
+                >
+                  Guardar Información de la Empresa
+                </button>
+              </form>
+
+              <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Gestión de Personal y Cuentas
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Crea o elimina cuentas de personal, cuentas temporales o elimina por completo la empresa.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMostrarModalTrabajador(true)}
+                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                  >
+                    + Nuevo Trabajador
+                  </button>
+                </div>
+
+                {personalCuentas.length > 0 && (
+                  <div className="divide-y border rounded-xl px-3">
+                    {personalCuentas.map((p, idx) => (
+                      <div
+                        key={p.id || p.email || idx}
+                        className="py-2.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <p className="font-bold text-slate-900">
+                            {p.nombre} ({p.email}) — {p.rol}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarCuentaPersonal(p)}
+                          className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-semibold"
+                        >
+                          Eliminar Cuenta
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleCrearCuentaTemporal}
+                  className="pt-3 border-t border-slate-200 space-y-3"
+                >
+                  <h3 className="text-sm font-bold text-slate-800">
+                    Crear Cuenta Temporal (Días o Meses)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nombre"
+                      value={nuevaCuentaTemp.nombre}
+                      onChange={(e) =>
+                        setNuevaCuentaTemp({ ...nuevaCuentaTemp, nombre: e.target.value })
+                      }
+                      className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="email"
+                      required
+                      placeholder="Correo"
+                      value={nuevaCuentaTemp.email}
+                      onChange={(e) =>
+                        setNuevaCuentaTemp({ ...nuevaCuentaTemp, email: e.target.value })
+                      }
+                      className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    />
+                    <select
+                      value={nuevaCuentaTemp.rol}
+                      onChange={(e) =>
+                        setNuevaCuentaTemp({ ...nuevaCuentaTemp, rol: e.target.value })
+                      }
+                      className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    >
+                      <option value="OPERARIO">OPERARIO</option>
+                      <option value="TECNICO">TECNICO</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      placeholder="Duración"
+                      value={nuevaCuentaTemp.duracion_cantidad}
+                      onChange={(e) =>
+                        setNuevaCuentaTemp({
+                          ...nuevaCuentaTemp,
+                          duracion_cantidad: e.target.value
+                        })
+                      }
+                      className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    />
+                    <select
+                      value={nuevaCuentaTemp.duracion_tipo}
+                      onChange={(e) =>
+                        setNuevaCuentaTemp({
+                          ...nuevaCuentaTemp,
+                          duracion_tipo: e.target.value
+                        })
+                      }
+                      className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    >
+                      <option value="DIAS">Días</option>
+                      <option value="MESES">Meses</option>
+                    </select>
+                  </div>
+                  <button
+                    type="submit"
+                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-4 py-2 rounded-lg text-xs"
+                  >
+                    Crear Cuenta Temporal
+                  </button>
+                </form>
+
+                {cuentasTemporales.length > 0 && (
+                  <div className="divide-y border rounded-xl px-3">
+                    {cuentasTemporales.map((c) => (
+                      <div
+                        key={c.id}
+                        className="py-2.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <p className="font-bold text-slate-900">
+                            {c.nombre} ({c.email}) — {c.rol}
+                          </p>
+                          <p className="text-slate-500">
+                            {c.duracion_cantidad} {c.duracion_tipo.toLowerCase()} &bull; Vence:{' '}
+                            {String(c.vence_en || '').slice(0, 10)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarCuentaTemporal(c.id)}
+                          className="px-2.5 py-1 rounded bg-red-600 text-white font-semibold"
+                        >
+                          Eliminar Cuenta
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={handleResetearDatosEmpresa}
+                    className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                  >
+                    Borrar Datos Operativos
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleEliminarEmpresaCompleta}
+                    className="px-3.5 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold"
+                  >
+                    Eliminar Empresa y Sus Cuentas por Completo
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+
       {facturaVisible && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div
-            id="documento-factura-imprimible"
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 sm:p-8 space-y-5 my-8 border border-slate-300 text-slate-900"
-          >
-            {/* Membrete Legal Empresa Colombia */}
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-emerald-800 pb-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 space-y-5 my-8 border border-slate-200">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-4">
               <div>
-                <h2 className="text-xl font-extrabold uppercase tracking-tight text-emerald-950">
-                  {(facturaVisible.empresa_emisora || datosEmpresa).razon_social}
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                  FACTURA DE VENTA
+                </p>
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  {facturaVisible.empresa?.razon_social}
                 </h2>
-                <p className="text-xs font-bold text-slate-700">
-                  NIT: {(facturaVisible.empresa_emisora || datosEmpresa).nit}
+                <p className="text-xs font-semibold text-slate-700">
+                  NIT: {facturaVisible.empresa?.nit}
                 </p>
-                <p className="text-xs text-slate-600">
-                  {(facturaVisible.empresa_emisora || datosEmpresa).direccion}
-                </p>
-                {(facturaVisible.empresa_emisora || datosEmpresa).telefono && (
-                  <p className="text-xs text-slate-600">
-                    Tel: {(facturaVisible.empresa_emisora || datosEmpresa).telefono}
-                  </p>
+                <p className="text-xs text-slate-500">{facturaVisible.empresa?.direccion}</p>
+                {facturaVisible.empresa?.telefono && (
+                  <p className="text-xs text-slate-500">Tel: {facturaVisible.empresa.telefono}</p>
                 )}
                 <p className="text-[11px] text-slate-500 mt-1">
-                  {(facturaVisible.empresa_emisora || datosEmpresa).regimen_iva}
+                  {facturaVisible.empresa?.resolucion_dian} &bull;{' '}
+                  {facturaVisible.empresa?.regimen_iva}
                 </p>
               </div>
 
-              <div className="text-right bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5">
-                <p className="text-[11px] font-bold uppercase text-emerald-800">
-                  Factura de Venta
+              <div className="text-right">
+                <span className="inline-block px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">
+                  N° {facturaVisible.numero_factura}
+                </span>
+                <p className="text-xs text-slate-600 mt-2">
+                  Fecha: <strong>{facturaVisible.fecha}</strong>
                 </p>
-                <p className="text-lg font-extrabold text-slate-900">
-                  {facturaVisible.numero_factura || 'FV-0001'}
-                </p>
-                <p className="text-xs text-slate-600">Fecha: {facturaVisible.fecha}</p>
-              </div>
-            </div>
-
-            {/* Datos del Cliente y Pago */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 rounded-xl p-3.5 border border-slate-200 text-xs">
-              <div className="space-y-1">
-                <p className="text-[10px] font-bold uppercase text-slate-500">
-                  Adquiriente / Cliente
-                </p>
-                <p className="font-bold text-sm text-slate-900">
-                  {facturaVisible.cliente_nombre || 'Consumidor Final'}
-                </p>
-                <p className="text-slate-700">
-                  NIT / CC: <strong>{facturaVisible.cliente_nit || '222222222222'}</strong>
-                </p>
-              </div>
-              <div className="space-y-1 sm:text-right">
-                <p className="text-[10px] font-bold uppercase text-slate-500">
-                  Condiciones de Pago
-                </p>
-                <p className="text-slate-700">
-                  Forma de pago: <strong>{facturaVisible.forma_pago || 'CONTADO'}</strong>
-                </p>
-                <p className="text-slate-700">
-                  Medio de pago: <strong>{facturaVisible.medio_pago || 'EFECTIVO'}</strong>
-                </p>
-                <p className="text-slate-500">
-                  Elaborado por: {facturaVisible.autor_nombre || nombreUsuario}
+                <p className="text-xs text-slate-600">
+                  Pago: <strong>{facturaVisible.cliente?.forma_pago}</strong> (
+                  {facturaVisible.cliente?.medio_pago})
                 </p>
               </div>
             </div>
 
-            {/* Tabla de Ítems */}
+            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 text-xs space-y-1">
+              <p className="font-bold text-slate-800 uppercase">Datos del Cliente / Adquirente</p>
+              <p>
+                Cliente / Razón Social: <strong>{facturaVisible.cliente?.nombre}</strong>
+              </p>
+              <p>
+                NIT / C.C.: <strong>{facturaVisible.cliente?.nit}</strong>
+              </p>
+            </div>
+
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border border-slate-200">
-                <thead className="bg-slate-900 text-white uppercase text-[11px]">
-                  <tr>
-                    <th className="py-2 px-3">Cant.</th>
-                    <th className="py-2 px-3">Descripción del Producto</th>
-                    <th className="py-2 px-3 text-right">Vlr. Unitario</th>
-                    <th className="py-2 px-3 text-right">Subtotal</th>
+              <table className="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-300 text-slate-600 uppercase">
+                    <th className="py-2 pr-3">Descripción / Producto</th>
+                    <th className="py-2 px-2">Cant.</th>
+                    <th className="py-2 px-2">Vr. Unitario</th>
+                    <th className="py-2 pl-2 text-right">Subtotal</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {(Array.isArray(facturaVisible.items_factura) &&
-                  facturaVisible.items_factura.length > 0
-                    ? facturaVisible.items_factura
-                    : [
-                        {
-                          cantidad: 1,
-                          producto: facturaVisible.descripcion,
-                          precio_unitario: facturaVisible.monto,
-                          subtotal: facturaVisible.monto
-                        }
-                      ]
-                  ).map((it, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 px-3 font-semibold">{it.cantidad}</td>
-                      <td className="py-2 px-3">{it.producto}</td>
-                      <td className="py-2 px-3 text-right">
+                  {(facturaVisible.items || []).map((it, i) => (
+                    <tr key={i}>
+                      <td className="py-2 pr-3 font-medium text-slate-900">{it.producto}</td>
+                      <td className="py-2 px-2">{it.cantidad}</td>
+                      <td className="py-2 px-2">
                         ${Number(it.precio_unitario || 0).toLocaleString()}
                       </td>
-                      <td className="py-2 px-3 text-right font-semibold">
-                        $
-                        {Number(
-                          it.subtotal !== undefined
-                            ? it.subtotal
-                            : Number(it.cantidad || 0) * Number(it.precio_unitario || 0)
-                        ).toLocaleString()}
+                      <td className="py-2 pl-2 text-right font-semibold">
+                        ${Number(it.subtotal || 0).toLocaleString()}
                       </td>
                     </tr>
                   ))}
@@ -4217,47 +4326,27 @@ export default function App() {
               </table>
             </div>
 
-            {/* Totales */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 border-t pt-3">
-              <div className="text-[11px] text-slate-500 max-w-sm space-y-1">
-                <p className="font-semibold text-slate-700">
-                  {(facturaVisible.empresa_emisora || datosEmpresa).resolucion_dian}
+            <div className="border-t pt-3 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <p className="text-[11px] text-slate-500 max-w-sm">
+                Documento de venta generado por {facturaVisible.elaborado_por}. Para efectos
+                tributarios oficiales ante la DIAN en Colombia, asegúrese de contar con numeración
+                autorizada y validación de factura electrónica vigente.
+              </p>
+              <div className="text-right text-xs space-y-1">
+                <p>
+                  Subtotal: <strong>${Number(facturaVisible.subtotal || 0).toLocaleString()}</strong>
                 </p>
                 <p>
-                  Esta factura de venta se asimila en todos sus efectos legales a una letra de
-                  cambio según el Art. 774 del Código de Comercio Colombiano.
+                  IVA ({facturaVisible.ivaPct || 0}%):{' '}
+                  <strong>${Number(facturaVisible.ivaMonto || 0).toLocaleString()}</strong>
                 </p>
-              </div>
-
-              <div className="w-full sm:w-64 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Subtotal:</span>
-                  <span className="font-semibold">
-                    $
-                    {Number(
-                      facturaVisible.subtotal_factura !== undefined
-                        ? facturaVisible.subtotal_factura
-                        : facturaVisible.monto || 0
-                    ).toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">
-                    IVA ({Number(facturaVisible.iva_porcentaje || 0)}%):
-                  </span>
-                  <span className="font-semibold">
-                    ${Number(facturaVisible.iva_valor || 0).toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex justify-between border-t pt-1.5 text-sm font-extrabold text-emerald-900">
-                  <span>TOTAL A PAGAR:</span>
-                  <span>${Number(facturaVisible.monto || 0).toLocaleString()}</span>
-                </div>
+                <p className="text-base font-extrabold text-emerald-900">
+                  TOTAL: ${Number(facturaVisible.total || 0).toLocaleString()}
+                </p>
               </div>
             </div>
 
-            {/* Botones de Acción (Ocultos al imprimir) */}
-            <div className="no-print flex flex-wrap justify-end gap-2 pt-3 border-t">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -4268,9 +4357,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setFacturaVisible(null)}
-                className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold"
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold"
               >
-                Cerrar Documento
+                Cerrar
               </button>
             </div>
           </div>
@@ -4307,11 +4396,16 @@ export default function App() {
       {mostrarModalTrabajador && esAdmin && (
         <CrearTrabajadorModal
           onClose={() => setMostrarModalTrabajador(false)}
-          onCreado={(trabajador) =>
+          onCreado={(trabajador) => {
+            if (trabajador) {
+              const lista = [trabajador, ...personalCuentas];
+              setPersonalCuentas(lista);
+              guardarSeguro('agro_personal_cuentas', JSON.stringify(lista));
+            }
             setMensajeEstado(
               `Trabajador ${trabajador?.nombre || 'registrado'} (${trabajador?.rol || 'OPERARIO'}) creado.`
-            )
-          }
+            );
+          }}
         />
       )}
     </div>
