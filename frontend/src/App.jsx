@@ -160,7 +160,7 @@ function GraficaLote({ registros = [], ventas = [] }) {
 
   if (puntos.length === 0) {
     return (
-      <p className="text-xs text-slate-500 py-6 text-center">
+      <p className="text-sm text-slate-500 py-8 text-center">
         Aún no hay registros de producción o ventas para graficar en este lote.
       </p>
     );
@@ -191,7 +191,7 @@ function GraficaLote({ registros = [], ventas = [] }) {
   const polylineVend = coords.map((c) => `${c.x},${c.yVend}`).join(' ');
 
   return (
-    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
+    <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <span className="font-semibold text-slate-800">
           Carne vs. Producción vs. Vendido por Día
@@ -735,7 +735,7 @@ export default function App() {
     e.preventDefault();
     if (!esAdmin) return;
     guardarSeguro('agro_datos_empresa', JSON.stringify(datosEmpresa));
-    setMensajeEstado('Configuración de la empresa guardada para las facturas.');
+    setMensajeEstado('Información legal de la empresa guardada para las facturas.');
   };
 
   const handleAgregarMantenimiento = async (e) => {
@@ -2385,8 +2385,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMenuMovilAbierto((prev) => !prev)}
-              className="md:hidden px-2.5 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white text-sm font-bold"
-              aria-label="Abrir menú"
+              className="md:hidden px-3 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white text-sm font-bold"
+              aria-label="Abrir o cerrar menú de navegación"
+              aria-expanded={menuMovilAbierto}
             >
               {menuMovilAbierto ? '✕' : '☰'}
             </button>
@@ -2394,7 +2395,7 @@ export default function App() {
               <h1 className="text-base sm:text-lg font-bold tracking-tight">
                 {datosEmpresa.razon_social || 'AgroControl Pro'}
               </h1>
-              <p className="text-[11px] text-emerald-200">
+              <p className="text-xs text-emerald-200">
                 NIT: {datosEmpresa.nit} &bull; {nombreUsuario} ({rolUsuario})
               </p>
             </div>
@@ -2402,7 +2403,7 @@ export default function App() {
 
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+              className={`px-3 py-1 rounded-full text-xs font-semibold ${
                 online ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-slate-950'
               }`}
             >
@@ -2448,7 +2449,10 @@ export default function App() {
         </div>
 
         {menuMovilAbierto && (
-          <div className="md:hidden mt-3 pt-3 border-t border-emerald-800 flex flex-col gap-1">
+          <nav
+            aria-label="Menú principal en celular"
+            className="md:hidden mt-3 pt-3 border-t border-emerald-800 flex flex-col gap-1.5"
+          >
             {itemsNavegacion.map((item) => (
               <button
                 key={item.id}
@@ -2457,7 +2461,7 @@ export default function App() {
                   setVistaActiva(item.id);
                   setMenuMovilAbierto(false);
                 }}
-                className={`text-left px-3 py-2.5 rounded-lg text-sm font-semibold ${
+                className={`text-left px-3.5 py-2.5 rounded-lg text-sm font-semibold ${
                   vistaActiva === item.id
                     ? 'bg-emerald-600 text-white'
                     : 'text-emerald-100 hover:bg-emerald-800'
@@ -2466,22 +2470,22 @@ export default function App() {
                 {item.label}
               </button>
             ))}
-          </div>
+          </nav>
         )}
       </header>
 
       <div className="flex-1 max-w-7xl w-full mx-auto flex">
         <aside className="hidden md:flex md:w-64 shrink-0 bg-white border-r border-slate-200 p-4 flex-col justify-between">
-          <nav className="space-y-1.5">
-            <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Navegación
+          <nav aria-label="Menú lateral" className="space-y-1.5">
+            <p className="px-3 text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+              Secciones
             </p>
             {itemsNavegacion.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setVistaActiva(item.id)}
-                className={`w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold transition ${
+                className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                   vistaActiva === item.id
                     ? 'bg-emerald-700 text-white shadow-sm'
                     : 'text-slate-700 hover:bg-slate-100'
@@ -2492,34 +2496,38 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="mt-6 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+          <div className="mt-6 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
             <p className="font-bold text-slate-800">{datosEmpresa.razon_social}</p>
             <p>NIT: {datosEmpresa.nit}</p>
-            <p className="text-[11px] text-slate-500">{datosEmpresa.regimen_iva}</p>
+            <p className="text-slate-500">{datosEmpresa.regimen_iva}</p>
           </div>
         </aside>
 
-        <main className="flex-1 p-4 space-y-6 min-w-0">
+        <main className="flex-1 p-4 sm:p-6 space-y-6 min-w-0">
           {mensajeEstado && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center justify-between">
+            <div
+              role="status"
+              className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center justify-between gap-3"
+            >
               <span>{mensajeEstado}</span>
               <button
                 type="button"
                 onClick={() => setMensajeEstado('')}
-                className="text-emerald-700 font-bold ml-4"
+                aria-label="Cerrar aviso"
+                className="text-emerald-800 hover:text-emerald-950 font-bold px-2"
               >
                 &times;
               </button>
             </div>
           )}
 
-          <section className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <section aria-label="Resumen general" className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-              <p className="text-xs text-slate-500">Lotes Activos</p>
+              <p className="text-xs font-medium text-slate-500">Lotes Activos</p>
               <p className="text-2xl font-bold text-slate-900 mt-1">{lotes.length}</p>
             </div>
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-              <p className="text-xs text-slate-500">Animales Actuales</p>
+              <p className="text-xs font-medium text-slate-500">Animales Actuales</p>
               <p className="text-2xl font-bold text-slate-900 mt-1">
                 {lotes.reduce(
                   (acc, l) => acc + Number(l.cantidad_actual ?? l.cantidad_inicial ?? 0),
@@ -2528,13 +2536,13 @@ export default function App() {
               </p>
             </div>
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-              <p className="text-xs text-slate-500">Ventas y Facturas</p>
+              <p className="text-xs font-medium text-slate-500">Ventas y Facturas</p>
               <p className="text-2xl font-bold text-emerald-700 mt-1">
                 ${totalIngresosVentas.toLocaleString()}
               </p>
             </div>
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-              <p className="text-xs text-slate-500">
+              <p className="text-xs font-medium text-slate-500">
                 {esAdmin ? 'Balance Financiero' : 'Insumos Mantenimiento'}
               </p>
               <p
@@ -2558,23 +2566,31 @@ export default function App() {
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <form
                   onSubmit={(e) => handleRegistrarSeguimiento(e, null)}
-                  className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
+                  className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-4"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base font-bold text-slate-800">
-                      {esTecnico
-                        ? 'Registro de Sanidad y Medicamento'
-                        : 'Control Diario de Producción'}
-                    </h2>
-                    <span className="text-[11px] bg-emerald-50 text-emerald-800 px-2.5 py-1 rounded-full font-semibold">
-                      Suma al inventario producido
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">
+                        {esTecnico
+                          ? 'Registro de Sanidad y Medicamento'
+                          : 'Control Diario de Producción'}
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Cada registro suma al inventario producido disponible para venta.
+                      </p>
+                    </div>
+                    <span className="text-xs bg-emerald-50 text-emerald-800 px-3 py-1 rounded-full font-semibold">
+                      Inventario producido
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Lote</label>
+                      <label htmlFor="seg-lote" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Lote
+                      </label>
                       <select
+                        id="seg-lote"
                         value={nuevoSeg.lote_id}
                         onChange={(e) => {
                           const idSel = e.target.value;
@@ -2598,10 +2614,11 @@ export default function App() {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                      <label htmlFor="seg-tipo" className="block text-xs font-semibold text-slate-700 mb-1">
                         Tipo de Control del Lote
                       </label>
                       <select
+                        id="seg-tipo"
                         value={nuevoSeg.tipo_registro}
                         onChange={(e) =>
                           setNuevoSeg({ ...nuevoSeg, tipo_registro: e.target.value })
@@ -2619,10 +2636,11 @@ export default function App() {
 
                   {esFormularioSanidad ? (
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                      <label htmlFor="seg-med" className="block text-xs font-semibold text-slate-700 mb-1">
                         Medicamento / Tratamiento Aplicado
                       </label>
                       <input
+                        id="seg-med"
                         type="text"
                         required
                         value={nuevoSeg.observaciones}
@@ -2637,10 +2655,11 @@ export default function App() {
                     <>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                          <label htmlFor="seg-cant" className="block text-xs font-semibold text-slate-700 mb-1">
                             Cantidad (Kg/L/Und)
                           </label>
                           <input
+                            id="seg-cant"
                             type="number"
                             step="any"
                             required
@@ -2652,10 +2671,11 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                          <label htmlFor="seg-alim" className="block text-xs font-semibold text-slate-700 mb-1">
                             Alimento (kg)
                           </label>
                           <input
+                            id="seg-alim"
                             type="number"
                             step="any"
                             value={nuevoSeg.alimento_kg}
@@ -2666,10 +2686,11 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                          <label htmlFor="seg-ing" className="block text-xs font-semibold text-slate-700 mb-1">
                             + Ingreso / Nac.
                           </label>
                           <input
+                            id="seg-ing"
                             type="number"
                             min="0"
                             value={nuevoSeg.ingresos_animales}
@@ -2680,10 +2701,11 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                          <label htmlFor="seg-mort" className="block text-xs font-semibold text-slate-700 mb-1">
                             - Mortalidad
                           </label>
                           <input
+                            id="seg-mort"
                             type="number"
                             min="0"
                             value={nuevoSeg.mortalidad}
@@ -2695,21 +2717,27 @@ export default function App() {
                         </div>
                       </div>
 
-                      <input
-                        type="text"
-                        value={nuevoSeg.observaciones}
-                        onChange={(e) =>
-                          setNuevoSeg({ ...nuevoSeg, observaciones: e.target.value })
-                        }
-                        placeholder="Observaciones del control diario"
-                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                      />
+                      <div>
+                        <label htmlFor="seg-obs" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Observaciones
+                        </label>
+                        <input
+                          id="seg-obs"
+                          type="text"
+                          value={nuevoSeg.observaciones}
+                          onChange={(e) =>
+                            setNuevoSeg({ ...nuevoSeg, observaciones: e.target.value })
+                          }
+                          placeholder="Notas rápidas del control diario"
+                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
                     </>
                   )}
 
                   <button
                     type="submit"
-                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
+                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-lg text-sm"
                   >
                     Guardar Control Diario
                   </button>
@@ -2718,33 +2746,40 @@ export default function App() {
                 {esAdmin ? (
                   <form
                     onSubmit={handleCrearLote}
-                    className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
+                    className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-4"
                   >
-                    <h2 className="text-base font-bold text-slate-800">Crear Nuevo Lote</h2>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Crear Nuevo Lote</h2>
+                      <p className="text-xs text-slate-500">
+                        Define el animal, cantidad, origen y tipo de producción del lote.
+                      </p>
+                    </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label className="block text-[11px] font-semibold text-slate-600">
+                        <label htmlFor="lote-codigo" className="block text-xs font-semibold text-slate-700">
                           Código del lote
                         </label>
                         <input
+                          id="lote-codigo"
                           type="text"
                           required
                           placeholder="Ej. LOT-01"
                           value={nuevoLote.codigo}
                           onChange={(e) => setNuevoLote({ ...nuevoLote, codigo: e.target.value })}
-                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                          className="w-full bg-transparent text-sm font-medium pt-0.5 focus:outline-none"
                         />
                       </div>
 
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label className="block text-[11px] font-semibold text-slate-600">
+                        <label htmlFor="lote-tipo" className="block text-xs font-semibold text-slate-700">
                           Tipo de animal
                         </label>
                         <select
+                          id="lote-tipo"
                           value={nuevoLote.tipo_animal}
                           onChange={(e) => handleCambiarTipoAnimal(e.target.value)}
-                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                          className="w-full bg-transparent text-sm font-medium pt-0.5 focus:outline-none"
                         >
                           <option value="Gallinas">Gallinas</option>
                           <option value="Bovinos">Bovinos</option>
@@ -2756,27 +2791,29 @@ export default function App() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label className="block text-[11px] font-semibold text-slate-600">
+                        <label htmlFor="lote-cant" className="block text-xs font-semibold text-slate-700">
                           Cantidad de animales
                         </label>
                         <input
+                          id="lote-cant"
                           type="number"
                           required
                           min="1"
-                          placeholder="Cantidad de animales"
+                          placeholder="Ej. 120"
                           value={nuevoLote.cantidad_inicial}
                           onChange={(e) =>
                             setNuevoLote({ ...nuevoLote, cantidad_inicial: e.target.value })
                           }
-                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                          className="w-full bg-transparent text-sm font-medium pt-0.5 focus:outline-none"
                         />
                       </div>
 
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label className="block text-[11px] font-semibold text-slate-600">
+                        <label htmlFor="lote-peso" className="block text-xs font-semibold text-slate-700">
                           Peso promedio del lote (kg)
                         </label>
                         <input
+                          id="lote-peso"
                           type="number"
                           step="any"
                           min="0"
@@ -2785,15 +2822,15 @@ export default function App() {
                           onChange={(e) =>
                             setNuevoLote({ ...nuevoLote, peso_promedio_kg: e.target.value })
                           }
-                          className="w-full bg-transparent text-sm font-medium focus:outline-none"
+                          className="w-full bg-transparent text-sm font-medium pt-0.5 focus:outline-none"
                         />
                       </div>
                     </div>
 
                     <div className="bg-slate-100 rounded-xl p-3 space-y-2">
-                      <label className="block text-xs font-semibold text-slate-700">
+                      <p className="text-xs font-semibold text-slate-700">
                         ¿Se compró el lote o se sacó de lotes ya existentes?
-                      </label>
+                      </p>
                       <div className="flex flex-wrap gap-4 text-xs font-medium">
                         <label className="inline-flex items-center gap-1.5 cursor-pointer">
                           <input
@@ -2829,7 +2866,7 @@ export default function App() {
                           onChange={(e) =>
                             setNuevoLote({ ...nuevoLote, costo_compra_total: e.target.value })
                           }
-                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
                         />
                       ) : (
                         <div className="space-y-2">
@@ -2842,7 +2879,7 @@ export default function App() {
                                   copia[idx] = { ...copia[idx], lote_origen_id: e.target.value };
                                   setNuevoLote({ ...nuevoLote, extracciones: copia });
                                 }}
-                                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                                className="bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                               >
                                 <option value="">Lote origen...</option>
                                 {lotes.map((l) => (
@@ -2861,7 +2898,7 @@ export default function App() {
                                   copia[idx] = { ...copia[idx], cantidad: e.target.value };
                                   setNuevoLote({ ...nuevoLote, extracciones: copia });
                                 }}
-                                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                                className="bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                               />
                             </div>
                           ))}
@@ -2892,26 +2929,34 @@ export default function App() {
 
                     <button
                       type="submit"
-                      className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 rounded-lg text-sm"
+                      className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-lg text-sm"
                     >
                       Crear Lote
                     </button>
                   </form>
                 ) : (
-                  <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex flex-col justify-center">
-                    <h2 className="text-base font-bold text-slate-800 mb-1">
+                  <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 flex flex-col justify-center space-y-2">
+                    <h2 className="text-base font-bold text-slate-900">
                       {esTecnico ? 'Panel Técnico Veterinario' : 'Panel de Operario'}
                     </h2>
                     <p className="text-sm text-slate-600">
-                      Registra la producción diaria y usa la barra lateral para ir a{' '}
+                      Registra el control diario aquí y usa el menú para abrir{' '}
                       <strong>2. Ventas y Facturas</strong> o <strong>3. Inventario</strong>.
                     </p>
                   </div>
                 )}
               </section>
 
-              <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
-                <h2 className="text-base font-bold text-slate-800 mb-3">Lotes Registrados</h2>
+              <section className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">Lotes Registrados</h2>
+                    <p className="text-xs text-slate-500">
+                      Toca cualquier lote para ver su gráfica de producción y ventas.
+                    </p>
+                  </div>
+                </div>
+
                 {lotes.length === 0 ? (
                   <p className="text-sm text-slate-500">No hay lotes registrados aún.</p>
                 ) : (
@@ -2919,11 +2964,11 @@ export default function App() {
                     <table className="w-full text-sm text-left">
                       <thead className="border-b text-xs uppercase text-slate-500">
                         <tr>
-                          <th className="py-2 pr-4">Código</th>
-                          <th className="py-2 pr-4">Nombre / Animal</th>
-                          <th className="py-2 pr-4">Animales</th>
-                          <th className="py-2 pr-4">Peso Prom.</th>
-                          <th className="py-2">Acción</th>
+                          <th className="py-2.5 pr-4">Código</th>
+                          <th className="py-2.5 pr-4">Nombre / Animal</th>
+                          <th className="py-2.5 pr-4">Animales</th>
+                          <th className="py-2.5 pr-4">Peso Prom.</th>
+                          <th className="py-2.5">Acción</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -2933,28 +2978,26 @@ export default function App() {
                             onClick={() => setLoteSeleccionadoId(lote.id)}
                             className="hover:bg-emerald-50/60 cursor-pointer transition"
                           >
-                            <td className="py-2.5 pr-4 font-semibold text-emerald-900">
-                              {lote.codigo}
-                            </td>
-                            <td className="py-2.5 pr-4">
+                            <td className="py-3 pr-4 font-semibold text-emerald-900">{lote.codigo}</td>
+                            <td className="py-3 pr-4">
                               {lote.nombre}{' '}
                               <span className="text-xs text-slate-500">({lote.especie})</span>
                             </td>
-                            <td className="py-2.5 pr-4 font-medium">
+                            <td className="py-3 pr-4 font-medium">
                               {lote.cantidad_actual ?? lote.cantidad_inicial} /{' '}
                               {lote.cantidad_inicial}
                             </td>
-                            <td className="py-2.5 pr-4">
+                            <td className="py-3 pr-4">
                               {Number(lote.peso_promedio_kg || lote.peso_inicial_animal_kg || 0)} kg
                             </td>
-                            <td className="py-2.5 space-x-1.5">
+                            <td className="py-3 space-x-1.5">
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setLoteSeleccionadoId(lote.id);
                                 }}
-                                className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs font-semibold"
+                                className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
                               >
                                 Gráfica
                               </button>
@@ -2982,14 +3025,14 @@ export default function App() {
           )}
 
           {vistaActiva === 'ventas' && !esTecnico && (
-            <section className="bg-white rounded-2xl p-6 shadow-sm border border-emerald-200 space-y-6">
+            <section className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-emerald-200 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
                 <div>
                   <h2 className="text-lg font-bold text-emerald-900">
                     Ventas Directas y Facturación
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Conectado al inventario disponible y a los precios configurados por el administrador.
+                    Descuenta automáticamente del inventario disponible según los precios fijados por el administrador.
                   </p>
                 </div>
                 <span
@@ -3007,10 +3050,11 @@ export default function App() {
               <form onSubmit={handleVenderProducto} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <label htmlFor="venta-prod-tipo" className="block text-xs font-semibold text-slate-700 mb-1">
                       Tipo de Producto
                     </label>
                     <select
+                      id="venta-prod-tipo"
                       value={ventaProducto.producto_tipo}
                       onChange={(e) =>
                         setVentaProducto({
@@ -3031,10 +3075,11 @@ export default function App() {
 
                   {esVentaDerivado ? (
                     <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      <label htmlFor="venta-der" className="block text-xs font-semibold text-slate-700 mb-1">
                         Producto Derivado
                       </label>
                       <select
+                        id="venta-der"
                         value={ventaProducto.derivado_id}
                         onChange={(e) =>
                           setVentaProducto({ ...ventaProducto, derivado_id: e.target.value })
@@ -3055,10 +3100,11 @@ export default function App() {
                     </div>
                   ) : (
                     <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      <label htmlFor="venta-lote" className="block text-xs font-semibold text-slate-700 mb-1">
                         Lote de Origen
                       </label>
                       <select
+                        id="venta-lote"
                         value={ventaProducto.lote_id}
                         onChange={(e) =>
                           setVentaProducto({ ...ventaProducto, lote_id: e.target.value })
@@ -3076,7 +3122,7 @@ export default function App() {
                   )}
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <label htmlFor="venta-cant" className="block text-xs font-semibold text-slate-700 mb-1">
                       Cantidad (Disp: {dispVentaActual.disponible}
                       {esVentaDerivado && derivadoSeleccionado
                         ? ` ${derivadoSeleccionado.unidad}`
@@ -3084,6 +3130,7 @@ export default function App() {
                       )
                     </label>
                     <input
+                      id="venta-cant"
                       type="number"
                       step="any"
                       min="0.01"
@@ -3120,10 +3167,11 @@ export default function App() {
                 {!esVentaDerivado && ventaProducto.producto_tipo === 'CARNE' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                      <label htmlFor="venta-animales" className="block text-xs font-semibold text-slate-700 mb-1">
                         Animales a Descontar
                       </label>
                       <input
+                        id="venta-animales"
                         type="number"
                         min="1"
                         value={ventaProducto.cantidad_animales}
@@ -3137,10 +3185,11 @@ export default function App() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                      <label htmlFor="venta-peso" className="block text-xs font-semibold text-slate-700 mb-1">
                         Peso Final (Kg)
                       </label>
                       <input
+                        id="venta-peso"
                         type="number"
                         step="any"
                         min="0"
@@ -3154,15 +3203,21 @@ export default function App() {
                   </div>
                 )}
 
-                <input
-                  type="text"
-                  value={ventaProducto.descripcion}
-                  onChange={(e) =>
-                    setVentaProducto({ ...ventaProducto, descripcion: e.target.value })
-                  }
-                  placeholder="Observación o cliente de la venta"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
+                <div>
+                  <label htmlFor="venta-desc" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Observación o cliente de la venta
+                  </label>
+                  <input
+                    id="venta-desc"
+                    type="text"
+                    value={ventaProducto.descripcion}
+                    onChange={(e) =>
+                      setVentaProducto({ ...ventaProducto, descripcion: e.target.value })
+                    }
+                    placeholder="Ej. Venta al detal en finca"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
 
                 <button
                   type="submit"
@@ -3185,7 +3240,7 @@ export default function App() {
                       Crear Factura para Cliente (Descuenta Inventario)
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Selecciona productos del inventario disponible; el precio unitario se carga automáticamente según lo fijado por el administrador.
+                      Elige productos del inventario disponible; el precio unitario se carga automáticamente.
                     </p>
                   </div>
                   <button
@@ -3206,7 +3261,7 @@ export default function App() {
                         }
                       ])
                     }
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                    className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
                   >
                     + Agregar producto
                   </button>
@@ -3214,10 +3269,11 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="fac-num" className="block text-xs font-semibold text-slate-700 mb-1">
                       N° Factura
                     </label>
                     <input
+                      id="fac-num"
                       type="text"
                       required
                       value={facturaVenta.numero_factura}
@@ -3228,10 +3284,11 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="fac-cli" className="block text-xs font-semibold text-slate-700 mb-1">
                       Cliente / Razón Social
                     </label>
                     <input
+                      id="fac-cli"
                       type="text"
                       required
                       placeholder="Nombre del cliente"
@@ -3243,13 +3300,14 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="fac-nit" className="block text-xs font-semibold text-slate-700 mb-1">
                       NIT / C.C. Cliente
                     </label>
                     <input
+                      id="fac-nit"
                       type="text"
                       required
-                      placeholder="Ej. 800.111.222-3 o CC"
+                      placeholder="Ej. 800.111.222-3"
                       value={facturaVenta.cliente_nit}
                       onChange={(e) =>
                         setFacturaVenta({ ...facturaVenta, cliente_nit: e.target.value })
@@ -3258,10 +3316,11 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="fac-fecha" className="block text-xs font-semibold text-slate-700 mb-1">
                       Fecha Expedición
                     </label>
                     <input
+                      id="fac-fecha"
                       type="date"
                       value={facturaVenta.fecha}
                       onChange={(e) =>
@@ -3274,10 +3333,11 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="fac-forma" className="block text-xs font-semibold text-slate-700 mb-1">
                       Forma de Pago
                     </label>
                     <select
+                      id="fac-forma"
                       value={facturaVenta.forma_pago}
                       onChange={(e) =>
                         setFacturaVenta({ ...facturaVenta, forma_pago: e.target.value })
@@ -3289,10 +3349,11 @@ export default function App() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="fac-medio" className="block text-xs font-semibold text-slate-700 mb-1">
                       Medio de Pago
                     </label>
                     <select
+                      id="fac-medio"
                       value={facturaVenta.medio_pago}
                       onChange={(e) =>
                         setFacturaVenta({ ...facturaVenta, medio_pago: e.target.value })
@@ -3305,10 +3366,11 @@ export default function App() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <label htmlFor="fac-iva" className="block text-xs font-semibold text-slate-700 mb-1">
                       IVA (%)
                     </label>
                     <input
+                      id="fac-iva"
                       type="number"
                       min="0"
                       max="19"
@@ -3340,7 +3402,7 @@ export default function App() {
                         <select
                           value={item.origen_key || ''}
                           onChange={(e) => handleSeleccionarItemInventarioFactura(idx, e.target.value)}
-                          className="sm:col-span-2 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                          className="sm:col-span-2 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                         >
                           <option value="">Elegir de inventario disponible...</option>
                           {opcionesInventarioFactura.map((op) => (
@@ -3362,7 +3424,7 @@ export default function App() {
                             copia[idx] = { ...copia[idx], cantidad: e.target.value };
                             actualizarItemsFacturaVenta(copia);
                           }}
-                          className={`border rounded-lg px-2.5 py-1.5 text-xs ${
+                          className={`border rounded-lg px-2.5 py-2 text-xs ${
                             excedeStock ? 'border-red-500 bg-red-50' : 'border-slate-300'
                           }`}
                         />
@@ -3380,7 +3442,7 @@ export default function App() {
                             copia[idx] = { ...copia[idx], precio_unitario: e.target.value };
                             actualizarItemsFacturaVenta(copia);
                           }}
-                          className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 font-semibold"
+                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-slate-50 font-semibold"
                         />
 
                         <div className="flex items-center justify-between text-xs font-semibold text-slate-700 px-1">
@@ -3429,7 +3491,7 @@ export default function App() {
               </form>
 
               <div className="pt-4 border-t border-slate-200 space-y-2">
-                <h4 className="text-sm font-bold text-slate-800">Facturas Emitidas</h4>
+                <h4 className="text-sm font-bold text-slate-900">Facturas Emitidas</h4>
                 {movimientos.filter((m) => String(m.tipo || '').toUpperCase() === 'FACTURA')
                   .length === 0 ? (
                   <p className="text-xs text-slate-500">Aún no se han emitido facturas.</p>
@@ -3466,13 +3528,13 @@ export default function App() {
 
           {vistaActiva === 'inventario' && (
             <section className="space-y-6">
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-emerald-200 space-y-4">
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-emerald-200 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-emerald-900">
                     1. Inventario Producido (Lotes y Derivados)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Lo generado en control diario menos lo vendido o facturado, más productos derivados.
+                    Producción diaria menos ventas/facturas, más productos transformados o derivados.
                   </p>
                 </div>
 
@@ -3486,7 +3548,7 @@ export default function App() {
                     return (
                       <div
                         key={l.id}
-                        className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 space-y-1.5 text-xs"
+                        className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-1.5 text-xs"
                       >
                         <p className="font-bold text-sm text-slate-900">
                           {l.codigo} — {l.nombre} ({l.especie})
@@ -3509,7 +3571,7 @@ export default function App() {
                 </div>
 
                 <div className="pt-3 border-t border-slate-200 space-y-3">
-                  <h3 className="text-sm font-bold text-slate-800">
+                  <h3 className="text-sm font-bold text-slate-900">
                     Crear Producto Derivado (Queso, Yogur, Cortes)
                   </h3>
                   <form
@@ -3517,6 +3579,7 @@ export default function App() {
                     className="grid grid-cols-1 sm:grid-cols-5 gap-2.5"
                   >
                     <select
+                      aria-label="Lote origen del derivado"
                       value={nuevoDerivado.lote_origen_id}
                       onChange={(e) =>
                         setNuevoDerivado({ ...nuevoDerivado, lote_origen_id: e.target.value })
@@ -3592,13 +3655,13 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-amber-300 space-y-4">
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-amber-300 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-amber-950">
                     2. Inventario para Mantenimiento de la Granja
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Insumos, concentrados, sanidad, desinfectantes, cercas y materiales de mantenimiento.
+                    Concentrados, medicamentos, desinfectantes, herramientas y materiales de mantenimiento.
                   </p>
                 </div>
 
@@ -3691,8 +3754,13 @@ export default function App() {
           )}
 
           {vistaActiva === 'reportes' && (
-            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
-              <h2 className="text-base font-bold text-slate-800">Reportes y Registros</h2>
+            <section className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Reportes y Registros</h2>
+                <p className="text-xs text-slate-500">
+                  Historial de controles diarios, sanidad y producción por lote.
+                </p>
+              </div>
               {seguimientos.length === 0 ? (
                 <p className="text-sm text-slate-500">No hay reportes registrados.</p>
               ) : (
@@ -3735,11 +3803,17 @@ export default function App() {
             <section className="space-y-6">
               <form
                 onSubmit={handleGuardarPreciosLote}
-                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3"
+                className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-3"
               >
-                <h2 className="text-base font-bold text-slate-800">Precios de Venta por Lote</h2>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Precios de Venta por Lote</h2>
+                  <p className="text-xs text-slate-500">
+                    Define el precio unitario que se usará al vender o facturar cada producto.
+                  </p>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <select
+                    aria-label="Seleccionar lote para precios"
                     value={lotePrecioId}
                     onChange={(e) => setLotePrecioId(e.target.value)}
                     className="border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium"
@@ -3795,14 +3869,20 @@ export default function App() {
 
               <form
                 onSubmit={handleRegistrarMovimiento}
-                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4"
+                className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-4"
               >
-                <h2 className="text-base font-bold text-slate-800">
-                  Registrar Compra o Gasto de Mantenimiento
-                </h2>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Registrar Compra o Gasto de Mantenimiento
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Registra compras de insumos o gastos operativos y súmalos al inventario de mantenimiento.
+                  </p>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <select
+                    aria-label="Tipo de movimiento"
                     value={nuevoMov.tipo}
                     onChange={(e) => setNuevoMov({ ...nuevoMov, tipo: e.target.value })}
                     className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
@@ -3820,6 +3900,7 @@ export default function App() {
                   />
                   <input
                     type="file"
+                    aria-label="Adjuntar factura de compra"
                     accept="image/*,.pdf,.txt"
                     onChange={(e) => handleSeleccionarFacturaCompra(e.target.files?.[0] || null)}
                     className="text-xs text-slate-700"
@@ -3856,7 +3937,7 @@ export default function App() {
                           copia[idx] = { ...copia[idx], producto: e.target.value };
                           actualizarItemsFacturaCompra(copia);
                         }}
-                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                       />
                       <input
                         type="number"
@@ -3869,7 +3950,7 @@ export default function App() {
                           copia[idx] = { ...copia[idx], cantidad: e.target.value };
                           actualizarItemsFacturaCompra(copia);
                         }}
-                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                       />
                       <input
                         type="number"
@@ -3882,7 +3963,7 @@ export default function App() {
                           copia[idx] = { ...copia[idx], precio_unitario: e.target.value };
                           actualizarItemsFacturaCompra(copia);
                         }}
-                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                       />
                     </div>
                   ))}
@@ -3910,14 +3991,14 @@ export default function App() {
 
                 <button
                   type="submit"
-                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 rounded-lg text-sm"
+                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-lg text-sm"
                 >
                   Guardar Movimiento
                 </button>
               </form>
 
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
-                <h2 className="text-base font-bold text-slate-800">Movimientos Contables</h2>
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-3">
+                <h2 className="text-base font-bold text-slate-900">Movimientos Contables</h2>
                 {movimientos.length === 0 ? (
                   <p className="text-sm text-slate-500">No hay movimientos financieros aún.</p>
                 ) : (
@@ -3982,23 +4063,24 @@ export default function App() {
             <section className="space-y-6">
               <form
                 onSubmit={handleGuardarConfigEmpresa}
-                className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4"
+                className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-4"
               >
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
                     Información Legal de la Empresa (Facturación Colombia)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Estos datos se alimentan desde tu cuenta y se imprimen en cada factura creada.
+                    Estos datos se toman de tu cuenta y aparecen en cada factura emitida.
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <label htmlFor="emp-razon" className="block text-xs font-semibold text-slate-700 mb-1">
                       Nombre o Razón Social
                     </label>
                     <input
+                      id="emp-razon"
                       type="text"
                       required
                       value={datosEmpresa.razon_social}
@@ -4009,8 +4091,11 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">NIT</label>
+                    <label htmlFor="emp-nit" className="block text-xs font-semibold text-slate-700 mb-1">
+                      NIT
+                    </label>
                     <input
+                      id="emp-nit"
                       type="text"
                       required
                       value={datosEmpresa.nit}
@@ -4021,10 +4106,11 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <label htmlFor="emp-dir" className="block text-xs font-semibold text-slate-700 mb-1">
                       Dirección y Ciudad/Departamento
                     </label>
                     <input
+                      id="emp-dir"
                       type="text"
                       required
                       value={datosEmpresa.direccion}
@@ -4035,10 +4121,11 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <label htmlFor="emp-tel" className="block text-xs font-semibold text-slate-700 mb-1">
                       Teléfono / Contacto
                     </label>
                     <input
+                      id="emp-tel"
                       type="text"
                       value={datosEmpresa.telefono}
                       onChange={(e) =>
@@ -4048,10 +4135,11 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <label htmlFor="emp-res" className="block text-xs font-semibold text-slate-700 mb-1">
                       Resolución / Numeración
                     </label>
                     <input
+                      id="emp-res"
                       type="text"
                       value={datosEmpresa.resolucion_dian}
                       onChange={(e) =>
@@ -4061,10 +4149,11 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <label htmlFor="emp-reg" className="block text-xs font-semibold text-slate-700 mb-1">
                       Calidad / Régimen IVA
                     </label>
                     <input
+                      id="emp-reg"
                       type="text"
                       value={datosEmpresa.regimen_iva}
                       onChange={(e) =>
@@ -4083,11 +4172,11 @@ export default function App() {
                 </button>
               </form>
 
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
-                      Gestión de Personal y Cuentas
+                      Gestión de Personal, Cuentas y Eliminación
                     </h2>
                     <p className="text-xs text-slate-500">
                       Crea o elimina cuentas de personal, cuentas temporales o elimina por completo la empresa.
@@ -4130,7 +4219,7 @@ export default function App() {
                   onSubmit={handleCrearCuentaTemporal}
                   className="pt-3 border-t border-slate-200 space-y-3"
                 >
-                  <h3 className="text-sm font-bold text-slate-800">
+                  <h3 className="text-sm font-bold text-slate-900">
                     Crear Cuenta Temporal (Días o Meses)
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
@@ -4155,6 +4244,7 @@ export default function App() {
                       className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
                     />
                     <select
+                      aria-label="Rol de la cuenta temporal"
                       value={nuevaCuentaTemp.rol}
                       onChange={(e) =>
                         setNuevaCuentaTemp({ ...nuevaCuentaTemp, rol: e.target.value })
@@ -4179,6 +4269,7 @@ export default function App() {
                       className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
                     />
                     <select
+                      aria-label="Unidad de duración"
                       value={nuevaCuentaTemp.duracion_tipo}
                       onChange={(e) =>
                         setNuevaCuentaTemp({
@@ -4219,7 +4310,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleEliminarCuentaTemporal(c.id)}
-                          className="px-2.5 py-1 rounded bg-red-600 text-white font-semibold"
+                          className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-semibold"
                         >
                           Eliminar Cuenta
                         </button>
@@ -4256,7 +4347,7 @@ export default function App() {
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 space-y-5 my-8 border border-slate-200">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-4">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
                   FACTURA DE VENTA
                 </p>
                 <h2 className="text-lg font-extrabold text-slate-900">
@@ -4269,7 +4360,7 @@ export default function App() {
                 {facturaVisible.empresa?.telefono && (
                   <p className="text-xs text-slate-500">Tel: {facturaVisible.empresa.telefono}</p>
                 )}
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs text-slate-500 mt-1">
                   {facturaVisible.empresa?.resolucion_dian} &bull;{' '}
                   {facturaVisible.empresa?.regimen_iva}
                 </p>
@@ -4327,7 +4418,7 @@ export default function App() {
             </div>
 
             <div className="border-t pt-3 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <p className="text-[11px] text-slate-500 max-w-sm">
+              <p className="text-xs text-slate-500 max-w-sm">
                 Documento de venta generado por {facturaVisible.elaborado_por}. Para efectos
                 tributarios oficiales ante la DIAN en Colombia, asegúrese de contar con numeración
                 autorizada y validación de factura electrónica vigente.
@@ -4382,6 +4473,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLoteSeleccionadoId(null)}
+                aria-label="Cerrar gráfica del lote"
                 className="text-slate-400 hover:text-slate-700 text-2xl leading-none"
               >
                 &times;
