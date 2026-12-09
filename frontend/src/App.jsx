@@ -267,11 +267,14 @@ export default function App() {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [vistaActiva, setVistaActiva] = useState('control_lotes');
   const [menuMovilAbierto, setMenuMovilAbierto] = useState(false);
+  const [soloSimbolosNav, setSoloSimbolosNav] = useState(false);
+  const [loteFiltroReporteId, setLoteFiltroReporteId] = useState('TODOS');
   const [loteSeleccionadoId, setLoteSeleccionadoId] = useState(null);
   const [facturaVisible, setFacturaVisible] = useState(null);
   const [mostrarModalTrabajador, setMostrarModalTrabajador] = useState(false);
   const [sincronizando, setSincronizando] = useState(false);
   const [mensajeEstado, setMensajeEstado] = useState('');
+  const [errorFatal, setErrorFatal] = useState('');
 
   const [lotes, setLotes] = useState([]);
   const [movimientos, setMovimientos] = useState([]);
@@ -439,6 +442,26 @@ export default function App() {
     fecha: new Date().toISOString().slice(0, 10)
   });
 
+  useEffect(() => {
+    const onWindowError = (event) => {
+      if (event?.message) {
+        setErrorFatal(`Fallo detectado: ${event.message}`);
+      }
+    };
+    const onUnhandledRejection = (event) => {
+      const razon = event?.reason?.message || String(event?.reason || '');
+      if (razon) {
+        setMensajeEstado(`Aviso de red/proceso: ${razon}`);
+      }
+    };
+    window.addEventListener('error', onWindowError);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', onWindowError);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    };
+  }, []);
+
   const handleCambiarTipoAnimal = (tipoAnimal) => {
     const opciones = PRODUCCIONES_POR_ANIMAL[tipoAnimal] || PRODUCCIONES_POR_ANIMAL.Bovinos;
     setNuevoLote((prev) => ({
@@ -561,6 +584,7 @@ export default function App() {
     setLoteSeleccionadoId(null);
     setFacturaVisible(null);
     setMensajeEstado('');
+    setErrorFatal('');
   }, []);
 
   const cargarDatosLocales = useCallback(async () => {
@@ -578,6 +602,60 @@ export default function App() {
     }
   }, []);
 
+  const cargarTrabajadoresServidor = useCallback(
+    async (headers) => {
+      const rutasCandidatas = [
+        '/api/auth/trabajadores',
+        '/api/usuarios',
+        '/api/personal',
+        '/api/finanzas/usuarios'
+      ];
+
+      for (const ruta of rutasCandidatas) {
+        try {
+          const res = await fetch(`${API_URL}${ruta}`, { headers });
+          if (!res.ok) continue;
+          const data = await res.json().catch(() => null);
+          const listaRaw = Array.isArray(data)
+            ? data
+            : Array.isArray(data?.usuarios)
+              ? data.usuarios
+              : Array.isArray(data?.trabajadores)
+                ? data.trabajadores
+                : Array.isArray(data?.personal)
+                  ? data.personal
+                  : [];
+
+          if (listaRaw.length > 0) {
+            const normalizados = listaRaw
+              .filter((u) => u && (u.email || u.nombre))
+              .map((u) => ({
+                id: u.id || u._id || uuidv4(),
+                nombre: u.nombre || u.name || u.email,
+                email: u.email || '',
+                rol: String(u.rol || u.role || 'OPERARIO').toUpperCase()
+              }));
+
+            setPersonalCuentas((prev) => {
+              const mapa = new Map();
+              for (const item of [...normalizados, ...prev]) {
+                const clave = item.email ? item.email.toLowerCase() : item.id;
+                if (!mapa.has(clave)) mapa.set(clave, item);
+              }
+              const combinados = [...mapa.values()];
+              guardarSeguro('agro_personal_cuentas', JSON.stringify(combinados));
+              return combinados;
+            });
+            return;
+          }
+        } catch {
+          // Prueba siguiente ruta
+        }
+      }
+    },
+    []
+  );
+
   const cargarDatosServidor = useCallback(async () => {
     if (!token || !navigator.onLine) return;
     const headers = { Authorization: `Bearer ${token}` };
@@ -585,16 +663,18 @@ export default function App() {
     try {
       const [resLotes, resSeg, resPrecios, resMov, resDerivados, resMant, resTemps] =
         await Promise.all([
-          fetch(`${API_URL}/api/lotes`, { headers }),
-          fetch(`${API_URL}/api/lotes/seguimientos`, { headers }),
-          fetch(`${API_URL}/api/finanzas/precios`, { headers }),
-          fetch(`${API_URL}/api/finanzas/movimientos`, { headers }),
-          fetch(`${API_URL}/api/finanzas/derivados`, { headers }),
-          fetch(`${API_URL}/api/finanzas/inventario-mantenimiento`, { headers }),
-          fetch(`${API_URL}/api/finanzas/cuentas-temporales`, { headers })
+          fetch(`${API_URL}/api/lotes`, { headers }).catch(() => null),
+          fetch(`${API_URL}/api/lotes/seguimientos`, { headers }).catch(() => null),
+          fetch(`${API_URL}/api/finanzas/precios`, { headers }).catch(() => null),
+          fetch(`${API_URL}/api/finanzas/movimientos`, { headers }).catch(() => null),
+          fetch(`${API_URL}/api/finanzas/derivados`, { headers }).catch(() => null),
+          fetch(`${API_URL}/api/finanzas/inventario-mantenimiento`, { headers }).catch(() => null),
+          fetch(`${API_URL}/api/finanzas/cuentas-temporales`, { headers }).catch(() => null)
         ]);
 
-      if (resLotes.ok) {
+      await cargarTrabajadoresServidor(headers);
+
+      if (resLotes?.ok) {
         const dataLotes = await resLotes.json().catch(() => []);
         if (Array.isArray(dataLotes)) {
           setLotes(dataLotes);
@@ -605,7 +685,7 @@ export default function App() {
         }
       }
 
-      if (resSeg.ok) {
+      if (resSeg?.ok) {
         const dataSeg = await resSeg.json().catch(() => []);
         if (Array.isArray(dataSeg)) {
           setSeguimientos((prev) => {
@@ -623,7 +703,7 @@ export default function App() {
         }
       }
 
-      if (resPrecios.ok) {
+      if (resPrecios?.ok) {
         const dataPrecios = await resPrecios.json().catch(() => null);
         if (dataPrecios && Array.isArray(dataPrecios.por_lote)) {
           const mapa = {};
@@ -640,7 +720,7 @@ export default function App() {
         }
       }
 
-      if (resMov.ok) {
+      if (resMov?.ok) {
         const dataMov = await resMov.json().catch(() => []);
         if (Array.isArray(dataMov)) {
           setMovimientos((prev) => {
@@ -658,7 +738,7 @@ export default function App() {
         }
       }
 
-      if (resDerivados.ok) {
+      if (resDerivados?.ok) {
         const dataDer = await resDerivados.json().catch(() => []);
         if (Array.isArray(dataDer)) {
           setDerivados(dataDer);
@@ -666,7 +746,7 @@ export default function App() {
         }
       }
 
-      if (resMant.ok) {
+      if (resMant?.ok) {
         const dataMant = await resMant.json().catch(() => []);
         if (Array.isArray(dataMant)) {
           setInventarioMantenimiento(dataMant);
@@ -674,17 +754,17 @@ export default function App() {
         }
       }
 
-      if (resTemps.ok) {
+      if (resTemps?.ok) {
         const dataTemps = await resTemps.json().catch(() => []);
         if (Array.isArray(dataTemps)) {
           setCuentasTemporales(dataTemps);
           guardarSeguro('agro_cuentas_temporales', JSON.stringify(dataTemps));
         }
       }
-    } catch {
-      setMensajeEstado('Sin conexión con el servidor; mostrando datos locales.');
+    } catch (err) {
+      setMensajeEstado(err?.message || 'Sin conexión con el servidor; mostrando datos locales.');
     }
-  }, [token]);
+  }, [token, cargarTrabajadoresServidor]);
 
   useEffect(() => {
     if (!usuario) return;
@@ -693,42 +773,47 @@ export default function App() {
   }, [usuario, cargarDatosLocales, cargarDatosServidor]);
 
   const handleLoginSuccess = (data) => {
-    const u = data?.usuario || data?.user || null;
-    if (!u) return;
+    try {
+      const u = data?.usuario || data?.user || null;
+      if (!u) return;
 
-    const usuarioSeguro = {
-      id: u.id || '',
-      empresa_id: u.empresa_id || u.empresaId || '',
-      nombre: u.nombre || u.name || u.email || 'Usuario',
-      email: u.email || '',
-      rol: String(u.rol || u.role || 'ADMIN').toUpperCase()
-    };
-
-    const nuevoToken = data?.token || data?.accessToken || data?.jwt || '';
-    if (nuevoToken) {
-      guardarSeguro('agro_token', nuevoToken);
-      setToken(nuevoToken);
-    }
-    guardarSeguro('agro_usuario', JSON.stringify(usuarioSeguro));
-    setUsuario(usuarioSeguro);
-
-    const empDesdeCuenta = extraerEmpresaDesdeCuenta({ ...u, ...data });
-    setDatosEmpresa((prev) => {
-      const combinada = {
-        ...prev,
-        razon_social: empDesdeCuenta.razon_social || prev.razon_social,
-        nit: empDesdeCuenta.nit || prev.nit,
-        direccion: empDesdeCuenta.direccion || prev.direccion,
-        telefono: empDesdeCuenta.telefono || prev.telefono,
-        correo: empDesdeCuenta.correo || prev.correo,
-        resolucion_dian: empDesdeCuenta.resolucion_dian || prev.resolucion_dian,
-        regimen_iva: empDesdeCuenta.regimen_iva || prev.regimen_iva
+      const usuarioSeguro = {
+        id: u.id || '',
+        empresa_id: u.empresa_id || u.empresaId || '',
+        nombre: u.nombre || u.name || u.email || 'Usuario',
+        email: u.email || '',
+        rol: String(u.rol || u.role || 'ADMIN').toUpperCase()
       };
-      guardarSeguro('agro_datos_empresa', JSON.stringify(combinada));
-      return combinada;
-    });
 
-    setMensajeEstado(`Bienvenido, ${usuarioSeguro.nombre} (${usuarioSeguro.rol})`);
+      const nuevoToken = data?.token || data?.accessToken || data?.jwt || '';
+      if (nuevoToken) {
+        guardarSeguro('agro_token', nuevoToken);
+        setToken(nuevoToken);
+      }
+      guardarSeguro('agro_usuario', JSON.stringify(usuarioSeguro));
+      setUsuario(usuarioSeguro);
+
+      const empDesdeCuenta = extraerEmpresaDesdeCuenta({ ...u, ...data });
+      setDatosEmpresa((prev) => {
+        const combinada = {
+          ...prev,
+          razon_social: empDesdeCuenta.razon_social || prev.razon_social,
+          nit: empDesdeCuenta.nit || prev.nit,
+          direccion: empDesdeCuenta.direccion || prev.direccion,
+          telefono: empDesdeCuenta.telefono || prev.telefono,
+          correo: empDesdeCuenta.correo || prev.correo,
+          resolucion_dian: empDesdeCuenta.resolucion_dian || prev.resolucion_dian,
+          regimen_iva: empDesdeCuenta.regimen_iva || prev.regimen_iva
+        };
+        guardarSeguro('agro_datos_empresa', JSON.stringify(combinada));
+        return combinada;
+      });
+
+      setErrorFatal('');
+      setMensajeEstado(`Bienvenido, ${usuarioSeguro.nombre} (${usuarioSeguro.rol})`);
+    } catch (err) {
+      setErrorFatal(err?.message || 'Error al iniciar sesión');
+    }
   };
 
   const handleGuardarConfigEmpresa = (e) => {
@@ -1181,6 +1266,7 @@ export default function App() {
       if (db.lotes) await db.lotes.delete(loteId).catch(() => {});
       if (loteSeleccionadoId === loteId) setLoteSeleccionadoId(null);
       if (lotePrecioId === loteId) setLotePrecioId('');
+      if (loteFiltroReporteId === loteId) setLoteFiltroReporteId('TODOS');
       setMensajeEstado('Lote eliminado.');
     } catch (err) {
       setMensajeEstado(err.message);
@@ -1267,6 +1353,7 @@ export default function App() {
       setDerivados([]);
       setInventarioMantenimiento([]);
       setLoteSeleccionadoId(null);
+      setLoteFiltroReporteId('TODOS');
       guardarSeguro('agro_derivados', '[]');
       guardarSeguro('agro_inv_mantenimiento', '[]');
       if (db.lotes) await db.lotes.clear().catch(() => {});
@@ -1335,6 +1422,7 @@ export default function App() {
         const dataRes = await res.json().catch(() => ({}));
         const segGuardado = {
           ...(dataRes.seguimiento || registro),
+          lote_id: targetLoteId,
           tipo_registro: tipoFinal,
           valor_principal: val,
           lote_codigo: loteObj?.codigo || registro.lote_codigo,
@@ -2331,6 +2419,11 @@ export default function App() {
     ? movimientos.filter((m) => m.lote_id === loteDetalle.id)
     : [];
 
+  const seguimientosFiltradosReporte =
+    loteFiltroReporteId === 'TODOS'
+      ? seguimientos
+      : seguimientos.filter((s) => s.lote_id === loteFiltroReporteId);
+
   const loteVentaIdActivo = ventaProducto.lote_id || lotes[0]?.id || '';
   const preciosLoteVenta = obtenerPreciosDeLote(loteVentaIdActivo);
   const cantidadVentaNum = Number(ventaProducto.cantidad_producto || 0);
@@ -2369,19 +2462,19 @@ export default function App() {
   );
 
   const itemsNavegacion = [
-    { id: 'control_lotes', label: '1. Control Diario y Lotes', visible: true },
-    { id: 'ventas', label: '2. Ventas y Facturas', visible: !esTecnico },
-    { id: 'inventario', label: '3. Inventario (Prod. y Mant.)', visible: true },
-    { id: 'reportes', label: '4. Reportes y Gráficas', visible: true },
-    { id: 'finanzas', label: '5. Compras, Gastos y Precios', visible: esAdmin },
-    { id: 'configuracion', label: '6. Empresa y Personal', visible: esAdmin }
+    { id: 'control_lotes', simbolo: '🐄', label: 'Control Diario y Lotes', visible: true },
+    { id: 'ventas', simbolo: '💵', label: 'Ventas y Facturas', visible: !esTecnico },
+    { id: 'inventario', simbolo: '📦', label: 'Inventario (Prod. y Mant.)', visible: true },
+    { id: 'reportes', simbolo: '📈', label: 'Reportes por Lote', visible: true },
+    { id: 'finanzas', simbolo: '💳', label: 'Compras, Gastos y Precios', visible: esAdmin },
+    { id: 'configuracion', simbolo: '⚙️', label: 'Empresa y Personal', visible: esAdmin }
   ].filter((x) => x.visible);
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col">
-      <header className="bg-emerald-900 text-white px-4 py-3 shadow sticky top-0 z-30">
+      <header className="bg-emerald-900 text-white px-4 py-3 shadow sticky top-0 z-40">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMenuMovilAbierto((prev) => !prev)}
@@ -2391,6 +2484,17 @@ export default function App() {
             >
               {menuMovilAbierto ? '✕' : '☰'}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setSoloSimbolosNav((prev) => !prev)}
+              title={soloSimbolosNav ? 'Mostrar nombres en el navegador' : 'Dejar solo símbolos en el navegador'}
+              aria-label="Alternar solo símbolos en el navegador"
+              className="px-2.5 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-emerald-100 text-xs font-bold"
+            >
+              {soloSimbolosNav ? 'Aa' : '❖'}
+            </button>
+
             <div>
               <h1 className="text-base sm:text-lg font-bold tracking-tight">
                 {datosEmpresa.razon_social || 'AgroControl Pro'}
@@ -2448,9 +2552,42 @@ export default function App() {
           </div>
         </div>
 
+        <div
+          aria-label="Acceso rápido por símbolos"
+          className="max-w-7xl mx-auto mt-2.5 pt-2.5 border-t border-emerald-800 flex items-center justify-between gap-2 overflow-x-auto"
+        >
+          <div className="flex items-center gap-1.5">
+            {itemsNavegacion.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setVistaActiva(item.id)}
+                title={item.label}
+                aria-label={item.label}
+                className={`px-3 py-1.5 rounded-lg text-sm font-bold transition flex items-center gap-1.5 shrink-0 ${
+                  vistaActiva === item.id
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-emerald-800/70 text-emerald-100 hover:bg-emerald-800'
+                }`}
+              >
+                <span aria-hidden="true">{item.simbolo}</span>
+                {!soloSimbolosNav && <span className="hidden lg:inline text-xs">{item.label}</span>}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSoloSimbolosNav((prev) => !prev)}
+            className="text-xs text-emerald-200 hover:text-white font-semibold shrink-0"
+          >
+            {soloSimbolosNav ? 'Ver etiquetas' : 'Solo símbolos'}
+          </button>
+        </div>
+
         {menuMovilAbierto && (
           <nav
-            aria-label="Menú principal en celular"
+            aria-label="Menú fijo en celular"
             className="md:hidden mt-3 pt-3 border-t border-emerald-800 flex flex-col gap-1.5"
           >
             {itemsNavegacion.map((item) => (
@@ -2461,13 +2598,17 @@ export default function App() {
                   setVistaActiva(item.id);
                   setMenuMovilAbierto(false);
                 }}
-                className={`text-left px-3.5 py-2.5 rounded-lg text-sm font-semibold ${
+                aria-label={item.label}
+                className={`text-left px-3.5 py-2.5 rounded-lg text-sm font-semibold flex items-center gap-2.5 ${
                   vistaActiva === item.id
                     ? 'bg-emerald-600 text-white'
                     : 'text-emerald-100 hover:bg-emerald-800'
                 }`}
               >
-                {item.label}
+                <span className="text-base" aria-hidden="true">
+                  {item.simbolo}
+                </span>
+                {!soloSimbolosNav && <span>{item.label}</span>}
               </button>
             ))}
           </nav>
@@ -2475,35 +2616,80 @@ export default function App() {
       </header>
 
       <div className="flex-1 max-w-7xl w-full mx-auto flex">
-        <aside className="hidden md:flex md:w-64 shrink-0 bg-white border-r border-slate-200 p-4 flex-col justify-between">
-          <nav aria-label="Menú lateral" className="space-y-1.5">
-            <p className="px-3 text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Secciones
-            </p>
-            {itemsNavegacion.map((item) => (
+        <aside
+          className={`hidden md:flex shrink-0 bg-white border-r border-slate-200 p-3 flex-col justify-between transition-all ${
+            soloSimbolosNav ? 'w-20' : 'w-64'
+          }`}
+        >
+          <div className="md:sticky md:top-28 space-y-3">
+            <div className="flex items-center justify-between px-2">
+              {!soloSimbolosNav && (
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Sectores
+                </span>
+              )}
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setVistaActiva(item.id)}
-                className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
-                  vistaActiva === item.id
-                    ? 'bg-emerald-700 text-white shadow-sm'
-                    : 'text-slate-700 hover:bg-slate-100'
-                }`}
+                onClick={() => setSoloSimbolosNav((prev) => !prev)}
+                title={soloSimbolosNav ? 'Expandir menú' : 'Esconder texto (solo símbolos)'}
+                aria-label={soloSimbolosNav ? 'Expandir menú' : 'Esconder texto y dejar solo símbolos'}
+                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold ml-auto"
               >
-                {item.label}
+                {soloSimbolosNav ? '→' : '◀'}
               </button>
-            ))}
-          </nav>
+            </div>
 
-          <div className="mt-6 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
-            <p className="font-bold text-slate-800">{datosEmpresa.razon_social}</p>
-            <p>NIT: {datosEmpresa.nit}</p>
-            <p className="text-slate-500">{datosEmpresa.regimen_iva}</p>
+            <nav aria-label="Navegador lateral fijo" className="space-y-1.5">
+              {itemsNavegacion.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setVistaActiva(item.id)}
+                  title={item.label}
+                  aria-label={item.label}
+                  className={`w-full px-3 py-2.5 rounded-xl text-sm font-semibold transition flex items-center ${
+                    soloSimbolosNav ? 'justify-center' : 'justify-start gap-2.5'
+                  } ${
+                    vistaActiva === item.id
+                      ? 'bg-emerald-700 text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="text-base" aria-hidden="true">
+                    {item.simbolo}
+                  </span>
+                  {!soloSimbolosNav && <span className="truncate">{item.label}</span>}
+                </button>
+              ))}
+            </nav>
+
+            {!soloSimbolosNav && (
+              <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+                <p className="font-bold text-slate-800">{datosEmpresa.razon_social}</p>
+                <p>NIT: {datosEmpresa.nit}</p>
+                <p className="text-slate-500">{datosEmpresa.regimen_iva}</p>
+              </div>
+            )}
           </div>
         </aside>
 
         <main className="flex-1 p-4 sm:p-6 space-y-6 min-w-0">
+          {errorFatal && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center justify-between gap-3"
+            >
+              <span>{errorFatal}</span>
+              <button
+                type="button"
+                onClick={() => setErrorFatal('')}
+                className="text-red-700 font-bold px-2"
+              >
+                &times;
+              </button>
+            </div>
+          )}
+
           {mensajeEstado && (
             <div
               role="status"
@@ -2940,8 +3126,9 @@ export default function App() {
                       {esTecnico ? 'Panel Técnico Veterinario' : 'Panel de Operario'}
                     </h2>
                     <p className="text-sm text-slate-600">
-                      Registra el control diario aquí y usa el menú para abrir{' '}
-                      <strong>2. Ventas y Facturas</strong> o <strong>3. Inventario</strong>.
+                      Registra el control diario aquí y usa los símbolos del navegador para abrir{' '}
+                      <strong>Ventas y Facturas</strong>, <strong>Inventario</strong> o{' '}
+                      <strong>Reportes por Lote</strong>.
                     </p>
                   </div>
                 )}
@@ -3000,6 +3187,17 @@ export default function App() {
                                 className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
                               >
                                 Gráfica
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setLoteFiltroReporteId(lote.id);
+                                  setVistaActiva('reportes');
+                                }}
+                                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                              >
+                                Reportes
                               </button>
                               {esAdmin && (
                                 <button
@@ -3531,7 +3729,7 @@ export default function App() {
               <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-emerald-200 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-emerald-900">
-                    1. Inventario Producido (Lotes y Derivados)
+                    Inventario Producido (Lotes y Derivados)
                   </h2>
                   <p className="text-xs text-slate-500">
                     Producción diaria menos ventas/facturas, más productos transformados o derivados.
@@ -3658,7 +3856,7 @@ export default function App() {
               <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-amber-300 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-amber-950">
-                    2. Inventario para Mantenimiento de la Granja
+                    Inventario para Mantenimiento de la Granja
                   </h2>
                   <p className="text-xs text-slate-500">
                     Concentrados, medicamentos, desinfectantes, herramientas y materiales de mantenimiento.
@@ -3754,46 +3952,112 @@ export default function App() {
           )}
 
           {vistaActiva === 'reportes' && (
-            <section className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Reportes y Registros</h2>
-                <p className="text-xs text-slate-500">
-                  Historial de controles diarios, sanidad y producción por lote.
-                </p>
+            <section className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Reportes Individuales por Lote
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Filtra por un lote específico para revisar o eliminar sus reportes individuales.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label htmlFor="filtro-lote-reporte" className="text-xs font-semibold text-slate-700">
+                    Lote:
+                  </label>
+                  <select
+                    id="filtro-lote-reporte"
+                    value={loteFiltroReporteId}
+                    onChange={(e) => setLoteFiltroReporteId(e.target.value)}
+                    className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-semibold bg-white"
+                  >
+                    <option value="TODOS">Todos los lotes ({seguimientos.length})</option>
+                    {lotes.map((l) => {
+                      const cantL = seguimientos.filter((s) => s.lote_id === l.id).length;
+                      return (
+                        <option key={l.id} value={l.id}>
+                          {l.codigo} - {l.nombre} ({cantL})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
               </div>
-              {seguimientos.length === 0 ? (
-                <p className="text-sm text-slate-500">No hay reportes registrados.</p>
+
+              {loteFiltroReporteId !== 'TODOS' && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+                  <div>
+                    <strong>
+                      {lotes.find((l) => l.id === loteFiltroReporteId)?.codigo || 'Lote'} —{' '}
+                      {lotes.find((l) => l.id === loteFiltroReporteId)?.nombre || ''}
+                    </strong>{' '}
+                    &bull; Reportes en este lote: <strong>{seguimientosFiltradosReporte.length}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLoteSeleccionadoId(loteFiltroReporteId)}
+                    className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
+                  >
+                    Ver Gráfica del Lote
+                  </button>
+                </div>
+              )}
+
+              {seguimientosFiltradosReporte.length === 0 ? (
+                <p className="text-sm text-slate-500 py-4">
+                  No hay reportes registrados para la selección actual.
+                </p>
               ) : (
                 <div className="divide-y">
-                  {seguimientos.map((s) => (
-                    <div
-                      key={s.id}
-                      className="py-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2"
-                    >
-                      <div>
-                        <p className="text-sm font-medium text-slate-900">
-                          {s.observaciones || `${s.tipo_registro}: ${s.valor_principal}`}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Lote: <strong>{s.lote_codigo || s.lote_id}</strong> &bull;{' '}
-                          <strong>{s.tipo_registro}</strong>: <strong>{s.valor_principal}</strong>{' '}
-                          &bull; Por: {s.autor_nombre || 'Equipo'}
-                        </p>
+                  {seguimientosFiltradosReporte.map((s) => {
+                    const loteMatch = lotes.find((l) => l.id === s.lote_id);
+                    const etiquetaLote =
+                      s.lote_codigo ||
+                      loteMatch?.codigo ||
+                      loteMatch?.nombre ||
+                      s.lote_id ||
+                      'Lote';
+                    return (
+                      <div
+                        key={s.id}
+                        className="py-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-slate-900">
+                            {s.observaciones || `${s.tipo_registro}: ${s.valor_principal}`}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Lote: <strong>{etiquetaLote}</strong> &bull;{' '}
+                            <strong>{s.tipo_registro}</strong>: <strong>{s.valor_principal}</strong>
+                            {Number(s.alimento_kg || 0) > 0 && (
+                              <> &bull; Alimento: {s.alimento_kg} kg</>
+                            )}
+                            {Number(s.ingresos_animales || 0) > 0 && (
+                              <> &bull; +{s.ingresos_animales} ingreso</>
+                            )}
+                            {Number(s.mortalidad || 0) > 0 && (
+                              <> &bull; -{s.mortalidad} baja</>
+                            )}{' '}
+                            &bull; Por: {s.autor_nombre || 'Equipo'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="text-xs text-slate-400">{s.fecha_registro}</span>
+                          {esAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleEliminarRegistroLote(s)}
+                              className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                            >
+                              Eliminar
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs text-slate-400">{s.fecha_registro}</span>
-                        {esAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => handleEliminarRegistroLote(s)}
-                            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                          >
-                            Eliminar
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -4179,19 +4443,34 @@ export default function App() {
                       Gestión de Personal, Cuentas y Eliminación
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Crea o elimina cuentas de personal, cuentas temporales o elimina por completo la empresa.
+                      Trabajadores existentes ({personalCuentas.length}), cuentas temporales y eliminación.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setMostrarModalTrabajador(true)}
-                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
-                  >
-                    + Nuevo Trabajador
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        cargarTrabajadoresServidor({ Authorization: `Bearer ${token}` })
+                      }
+                      className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+                    >
+                      Actualizar lista
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMostrarModalTrabajador(true)}
+                      className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                    >
+                      + Nuevo Trabajador
+                    </button>
+                  </div>
                 </div>
 
-                {personalCuentas.length > 0 && (
+                {personalCuentas.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No hay trabajadores listados aún. Toca &ldquo;Actualizar lista&rdquo; o &ldquo;+ Nuevo Trabajador&rdquo;.
+                  </p>
+                ) : (
                   <div className="divide-y border rounded-xl px-3">
                     {personalCuentas.map((p, idx) => (
                       <div
@@ -4200,16 +4479,18 @@ export default function App() {
                       >
                         <div>
                           <p className="font-bold text-slate-900">
-                            {p.nombre} ({p.email}) — {p.rol}
+                            {p.nombre} {p.email ? `(${p.email})` : ''} — {p.rol}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleEliminarCuentaPersonal(p)}
-                          className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-semibold"
-                        >
-                          Eliminar Cuenta
-                        </button>
+                        {p.email !== usuario?.email && p.id !== usuario?.id && (
+                          <button
+                            type="button"
+                            onClick={() => handleEliminarCuentaPersonal(p)}
+                            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-semibold"
+                          >
+                            Eliminar Cuenta
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
