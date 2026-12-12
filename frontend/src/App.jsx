@@ -602,59 +602,56 @@ export default function App() {
     }
   }, []);
 
-  const cargarTrabajadoresServidor = useCallback(
-    async (headers) => {
-      const rutasCandidatas = [
-        '/api/auth/trabajadores',
-        '/api/usuarios',
-        '/api/personal',
-        '/api/finanzas/usuarios'
-      ];
+  const cargarTrabajadoresServidor = useCallback(async (headers) => {
+    const rutasCandidatas = [
+      '/api/auth/trabajadores',
+      '/api/usuarios',
+      '/api/personal',
+      '/api/finanzas/usuarios'
+    ];
 
-      for (const ruta of rutasCandidatas) {
-        try {
-          const res = await fetch(`${API_URL}${ruta}`, { headers });
-          if (!res.ok) continue;
-          const data = await res.json().catch(() => null);
-          const listaRaw = Array.isArray(data)
-            ? data
-            : Array.isArray(data?.usuarios)
-              ? data.usuarios
-              : Array.isArray(data?.trabajadores)
-                ? data.trabajadores
-                : Array.isArray(data?.personal)
-                  ? data.personal
-                  : [];
+    for (const ruta of rutasCandidatas) {
+      try {
+        const res = await fetch(`${API_URL}${ruta}`, { headers });
+        if (!res.ok) continue;
+        const data = await res.json().catch(() => null);
+        const listaRaw = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.usuarios)
+            ? data.usuarios
+            : Array.isArray(data?.trabajadores)
+              ? data.trabajadores
+              : Array.isArray(data?.personal)
+                ? data.personal
+                : [];
 
-          if (listaRaw.length > 0) {
-            const normalizados = listaRaw
-              .filter((u) => u && (u.email || u.nombre))
-              .map((u) => ({
-                id: u.id || u._id || uuidv4(),
-                nombre: u.nombre || u.name || u.email,
-                email: u.email || '',
-                rol: String(u.rol || u.role || 'OPERARIO').toUpperCase()
-              }));
+        if (listaRaw.length > 0) {
+          const normalizados = listaRaw
+            .filter((u) => u && (u.email || u.nombre))
+            .map((u) => ({
+              id: u.id || u._id || uuidv4(),
+              nombre: u.nombre || u.name || u.email,
+              email: u.email || '',
+              rol: String(u.rol || u.role || 'OPERARIO').toUpperCase()
+            }));
 
-            setPersonalCuentas((prev) => {
-              const mapa = new Map();
-              for (const item of [...normalizados, ...prev]) {
-                const clave = item.email ? item.email.toLowerCase() : item.id;
-                if (!mapa.has(clave)) mapa.set(clave, item);
-              }
-              const combinados = [...mapa.values()];
-              guardarSeguro('agro_personal_cuentas', JSON.stringify(combinados));
-              return combinados;
-            });
-            return;
-          }
-        } catch {
-          // Prueba siguiente ruta
+          setPersonalCuentas((prev) => {
+            const mapa = new Map();
+            for (const item of [...normalizados, ...prev]) {
+              const clave = item.email ? item.email.toLowerCase() : item.id;
+              if (!mapa.has(clave)) mapa.set(clave, item);
+            }
+            const combinados = [...mapa.values()];
+            guardarSeguro('agro_personal_cuentas', JSON.stringify(combinados));
+            return combinados;
+          });
+          return;
         }
+      } catch {
+        // Prueba siguiente ruta
       }
-    },
-    []
-  );
+    }
+  }, []);
 
   const cargarDatosServidor = useCallback(async () => {
     if (!token || !navigator.onLine) return;
@@ -761,8 +758,8 @@ export default function App() {
           guardarSeguro('agro_cuentas_temporales', JSON.stringify(dataTemps));
         }
       }
-    } catch (err) {
-      setMensajeEstado(err?.message || 'Sin conexión con el servidor; mostrando datos locales.');
+    } catch {
+      // Mantiene datos locales sin bloquear
     }
   }, [token, cargarTrabajadoresServidor]);
 
@@ -818,7 +815,6 @@ export default function App() {
 
   const handleGuardarConfigEmpresa = (e) => {
     e.preventDefault();
-    if (!esAdmin) return;
     guardarSeguro('agro_datos_empresa', JSON.stringify(datosEmpresa));
     setMensajeEstado('Información legal de la empresa guardada para las facturas.');
   };
@@ -862,46 +858,45 @@ export default function App() {
             cantidad: '',
             costo_unitario: ''
           }));
-          setMensajeEstado(`Insumo "${nombreInsumo}" agregado al inventario de mantenimiento.`);
+          setMensajeEstado(`Insumo "${nombreInsumo}" guardado en mantenimiento.`);
           return;
         }
       }
-
-      const idx = inventarioMantenimiento.findIndex(
-        (x) =>
-          String(x.nombre_insumo).toLowerCase() === nombreInsumo.toLowerCase() &&
-          String(x.unidad).toLowerCase() === nuevoMantenimiento.unidad.toLowerCase()
-      );
-      let listaNueva;
-      if (idx >= 0) {
-        listaNueva = inventarioMantenimiento.map((x, i) =>
-          i === idx
-            ? {
-                ...x,
-                cantidad_disponible: Number(x.cantidad_disponible || 0) + cant,
-                costo_unitario: costo > 0 ? costo : Number(x.costo_unitario || 0),
-                fecha_actualizacion: nuevoMantenimiento.fecha
-              }
-            : x
-        );
-      } else {
-        listaNueva = [itemLocal, ...inventarioMantenimiento];
-      }
-      setInventarioMantenimiento(listaNueva);
-      guardarSeguro('agro_inv_mantenimiento', JSON.stringify(listaNueva));
-      setNuevoMantenimiento((prev) => ({
-        ...prev,
-        nombre_insumo: '',
-        cantidad: '',
-        costo_unitario: ''
-      }));
-      setMensajeEstado(`Insumo "${nombreInsumo}" agregado al inventario de mantenimiento.`);
-    } catch (err) {
-      setMensajeEstado(err.message || 'Error al guardar insumo de mantenimiento');
+    } catch {
+      // Guarda localmente si el servidor no responde
     }
+
+    const idx = inventarioMantenimiento.findIndex(
+      (x) =>
+        String(x.nombre_insumo).toLowerCase() === nombreInsumo.toLowerCase() &&
+        String(x.unidad).toLowerCase() === nuevoMantenimiento.unidad.toLowerCase()
+    );
+    const listaNueva =
+      idx >= 0
+        ? inventarioMantenimiento.map((x, i) =>
+            i === idx
+              ? {
+                  ...x,
+                  cantidad_disponible: Number(x.cantidad_disponible || 0) + cant,
+                  costo_unitario: costo > 0 ? costo : Number(x.costo_unitario || 0),
+                  fecha_actualizacion: nuevoMantenimiento.fecha
+                }
+              : x
+          )
+        : [itemLocal, ...inventarioMantenimiento];
+
+    setInventarioMantenimiento(listaNueva);
+    guardarSeguro('agro_inv_mantenimiento', JSON.stringify(listaNueva));
+    setNuevoMantenimiento((prev) => ({
+      ...prev,
+      nombre_insumo: '',
+      cantidad: '',
+      costo_unitario: ''
+    }));
+    setMensajeEstado(`Insumo "${nombreInsumo}" guardado en mantenimiento.`);
   };
 
-  const handleConsumirMantenimiento = async (item, cantConsumir) => {
+  const handleConsumirMantenimiento = (item, cantConsumir) => {
     const cant = Math.max(0, Number(cantConsumir || 0));
     const disp = Number(item.cantidad_disponible || 0);
     if (cant <= 0 || cant > disp) {
@@ -925,7 +920,6 @@ export default function App() {
 
   const handleCrearCuentaTemporal = async (e) => {
     e.preventDefault();
-    if (!esAdmin) return;
 
     const diasCalculados =
       nuevaCuentaTemp.duracion_tipo === 'MESES'
@@ -971,27 +965,25 @@ export default function App() {
           return;
         }
       }
-
-      const listaFallback = [cuentaLocal, ...cuentasTemporales];
-      setCuentasTemporales(listaFallback);
-      guardarSeguro('agro_cuentas_temporales', JSON.stringify(listaFallback));
-      setNuevaCuentaTemp({
-        nombre: '',
-        email: '',
-        rol: 'OPERARIO',
-        duracion_tipo: 'DIAS',
-        duracion_cantidad: '15'
-      });
-      setMensajeEstado(`Cuenta temporal registrada para ${cuentaLocal.nombre}.`);
-    } catch (err) {
-      setMensajeEstado(err.message || 'No se pudo crear la cuenta temporal');
+    } catch {
+      // Guarda localmente sin bloquear
     }
+
+    const listaFallback = [cuentaLocal, ...cuentasTemporales];
+    setCuentasTemporales(listaFallback);
+    guardarSeguro('agro_cuentas_temporales', JSON.stringify(listaFallback));
+    setNuevaCuentaTemp({
+      nombre: '',
+      email: '',
+      rol: 'OPERARIO',
+      duracion_tipo: 'DIAS',
+      duracion_cantidad: '15'
+    });
+    setMensajeEstado(`Cuenta temporal guardada para ${cuentaLocal.nombre}.`);
   };
 
   const handleEliminarCuentaTemporal = async (cuentaId) => {
-    if (!esAdmin) return;
     if (!window.confirm('¿Eliminar esta cuenta temporal?')) return;
-
     try {
       if (online && token) {
         await fetch(`${API_URL}/api/finanzas/cuentas-temporales/${cuentaId}`, {
@@ -999,21 +991,20 @@ export default function App() {
           headers: { Authorization: `Bearer ${token}` }
         }).catch(() => {});
       }
-      const filtradas = cuentasTemporales.filter((c) => c.id !== cuentaId);
-      setCuentasTemporales(filtradas);
-      guardarSeguro('agro_cuentas_temporales', JSON.stringify(filtradas));
-      setMensajeEstado('Cuenta temporal eliminada.');
-    } catch (err) {
-      setMensajeEstado(err.message || 'Error al eliminar cuenta temporal');
+    } catch {
+      // Ignora error de red
     }
+    const filtradas = cuentasTemporales.filter((c) => c.id !== cuentaId);
+    setCuentasTemporales(filtradas);
+    guardarSeguro('agro_cuentas_temporales', JSON.stringify(filtradas));
+    setMensajeEstado('Cuenta temporal eliminada.');
   };
 
   const handleEliminarCuentaPersonal = async (cuentaObj) => {
-    if (!esAdmin || !cuentaObj) return;
+    if (!cuentaObj) return;
     if (!window.confirm(`¿Eliminar por completo la cuenta de ${cuentaObj.nombre || cuentaObj.email}?`)) {
       return;
     }
-
     try {
       if (online && token && cuentaObj.id) {
         await fetch(`${API_URL}/api/finanzas/usuarios/${cuentaObj.id}`, {
@@ -1021,19 +1012,18 @@ export default function App() {
           headers: { Authorization: `Bearer ${token}` }
         }).catch(() => {});
       }
-      const filtradas = personalCuentas.filter(
-        (p) => (p.id && p.id !== cuentaObj.id) || (p.email && p.email !== cuentaObj.email)
-      );
-      setPersonalCuentas(filtradas);
-      guardarSeguro('agro_personal_cuentas', JSON.stringify(filtradas));
-      setMensajeEstado(`Cuenta de ${cuentaObj.nombre || cuentaObj.email} eliminada.`);
-    } catch (err) {
-      setMensajeEstado(err.message || 'Error al eliminar la cuenta');
+    } catch {
+      // Ignora error de red
     }
+    const filtradas = personalCuentas.filter(
+      (p) => (p.id && p.id !== cuentaObj.id) || (p.email && p.email !== cuentaObj.email)
+    );
+    setPersonalCuentas(filtradas);
+    guardarSeguro('agro_personal_cuentas', JSON.stringify(filtradas));
+    setMensajeEstado(`Cuenta de ${cuentaObj.nombre || cuentaObj.email} eliminada.`);
   };
 
   const handleEliminarEmpresaCompleta = async () => {
-    if (!esAdmin) return;
     const confirmacion = window.prompt(
       'ATENCIÓN: Esto eliminará por completo la empresa, sus cuentas y sus datos en la app. Escribe ELIMINAR para confirmar:'
     );
@@ -1049,41 +1039,45 @@ export default function App() {
           headers: { Authorization: `Bearer ${token}` }
         }).catch(() => {});
       }
-
-      [
-        'agro_token',
-        'agro_usuario',
-        'agro_datos_empresa',
-        'agro_derivados',
-        'agro_inv_mantenimiento',
-        'agro_cuentas_temporales',
-        'agro_personal_cuentas',
-        'agro_precios_por_lote'
-      ].forEach((k) => borrarSeguro(k));
-
-      if (db.lotes) await db.lotes.clear().catch(() => {});
-      if (db.gastos) await db.gastos.clear().catch(() => {});
-      if (db.seguimientos) await db.seguimientos.clear().catch(() => {});
-
-      setLotes([]);
-      setMovimientos([]);
-      setSeguimientos([]);
-      setDerivados([]);
-      setInventarioMantenimiento([]);
-      setCuentasTemporales([]);
-      setPersonalCuentas([]);
-      setPreciosPorLote({});
-      setToken('');
-      setUsuario(null);
-      setFacturaVisible(null);
-    } catch (err) {
-      setMensajeEstado(err.message || 'Error al eliminar la empresa y sus cuentas');
+    } catch {
+      // Continúa limpiando datos locales
     }
+
+    [
+      'agro_token',
+      'agro_usuario',
+      'agro_datos_empresa',
+      'agro_derivados',
+      'agro_inv_mantenimiento',
+      'agro_cuentas_temporales',
+      'agro_personal_cuentas',
+      'agro_precios_por_lote'
+    ].forEach((k) => borrarSeguro(k));
+
+    if (db.lotes) await db.lotes.clear().catch(() => {});
+    if (db.gastos) await db.gastos.clear().catch(() => {});
+    if (db.seguimientos) await db.seguimientos.clear().catch(() => {});
+
+    setLotes([]);
+    setMovimientos([]);
+    setSeguimientos([]);
+    setDerivados([]);
+    setInventarioMantenimiento([]);
+    setCuentasTemporales([]);
+    setPersonalCuentas([]);
+    setPreciosPorLote({});
+    setToken('');
+    setUsuario(null);
+    setFacturaVisible(null);
   };
 
   const handleGuardarPreciosLote = async (e) => {
     e.preventDefault();
-    if (!esAdmin || !lotePrecioId) return;
+    const targetId = lotePrecioId || lotes[0]?.id || '';
+    if (!targetId) {
+      setMensajeEstado('Crea o selecciona un lote para guardar precios.');
+      return;
+    }
 
     const limpios = {
       precio_leche: Math.max(0, Number(formPrecioLote.precio_leche || 0)),
@@ -1091,7 +1085,7 @@ export default function App() {
       precio_carne_kg: Math.max(0, Number(formPrecioLote.precio_carne_kg || 0))
     };
 
-    const siguienteMapa = { ...preciosPorLote, [lotePrecioId]: limpios };
+    const siguienteMapa = { ...preciosPorLote, [targetId]: limpios };
     setPreciosPorLote(siguienteMapa);
     guardarSeguro('agro_precios_por_lote', JSON.stringify(siguienteMapa));
 
@@ -1103,13 +1097,10 @@ export default function App() {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({ lote_id: lotePrecioId, ...limpios })
+          body: JSON.stringify({ lote_id: targetId, ...limpios })
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.error || `Error HTTP ${res.status} al guardar precios del lote`);
-        }
-        if (Array.isArray(data.por_lote)) {
+        if (res.ok && Array.isArray(data.por_lote)) {
           const mapaServidor = {};
           for (const item of data.por_lote) {
             if (!item?.lote_id) continue;
@@ -1123,18 +1114,18 @@ export default function App() {
           guardarSeguro('agro_precios_por_lote', JSON.stringify(mapaServidor));
         }
       }
-      const loteObj = lotes.find((l) => l.id === lotePrecioId);
-      setMensajeEstado(
-        `Precios guardados para el lote ${loteObj?.codigo || ''} ${loteObj?.nombre || ''}.`
-      );
-    } catch (err) {
-      setMensajeEstado(err.message || 'Error al guardar precios del lote');
+    } catch {
+      // Mantiene guardado local
     }
+
+    const loteObj = lotes.find((l) => l.id === targetId);
+    setMensajeEstado(
+      `Precios guardados para ${loteObj?.codigo || ''} ${loteObj?.nombre || ''}.`
+    );
   };
 
   const handleCrearLote = async (e) => {
     e.preventDefault();
-    if (!esAdmin) return;
 
     const cantSolicitada = Math.max(1, Number(nuevoLote.cantidad_inicial || 0));
     const pesoProm = Math.max(0, Number(nuevoLote.peso_promedio_kg || 0));
@@ -1152,29 +1143,15 @@ export default function App() {
         }))
         .filter((ext) => ext.lote_origen_id && ext.cantidad > 0);
 
-      if (validas.length === 0) {
-        setMensajeEstado('Selecciona al menos un lote existente y la cantidad a sacar.');
-        return;
+      if (validas.length > 0) {
+        cantidadFinal = validas.reduce((acc, item) => acc + item.cantidad, 0);
+        lotesDescontados = validas;
       }
-
-      for (const ext of validas) {
-        const origen = lotes.find((l) => l.id === ext.lote_origen_id);
-        const disp = Number(origen?.cantidad_actual ?? origen?.cantidad_inicial ?? 0);
-        if (!origen || ext.cantidad > disp) {
-          setMensajeEstado(
-            `La cantidad a sacar (${ext.cantidad}) supera lo disponible en ${origen?.codigo || 'el lote origen'} (${disp}).`
-          );
-          return;
-        }
-      }
-
-      cantidadFinal = validas.reduce((acc, item) => acc + item.cantidad, 0);
-      lotesDescontados = validas;
     }
 
     const lotePayload = {
       id: uuidv4(),
-      codigo: nuevoLote.codigo.trim(),
+      codigo: nuevoLote.codigo.trim() || `LOT-${Date.now().toString().slice(-4)}`,
       nombre: (nuevoLote.nombre || `${nuevoLote.tipo_animal} - ${nuevoLote.codigo}`).trim(),
       especie: nuevoLote.tipo_animal,
       origen_tipo: nuevoLote.origen_tipo,
@@ -1190,7 +1167,7 @@ export default function App() {
       valor_venta_total: 0,
       fecha_inicio: nuevoLote.fecha_inicio,
       estado: 'ACTIVO',
-      pendiente_sync: !online
+      pendiente_sync: true
     };
 
     let lotesActualizados = [lotePayload, ...lotes];
@@ -1203,6 +1180,7 @@ export default function App() {
       });
     }
 
+    let guardoServidor = false;
     try {
       if (online && token) {
         const res = await fetch(`${API_URL}/api/lotes`, {
@@ -1213,120 +1191,97 @@ export default function App() {
           },
           body: JSON.stringify(lotePayload)
         });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudo crear el lote');
-        }
-        await cargarDatosServidor();
-      } else {
-        setLotes(lotesActualizados);
-        if (db.lotes) {
-          await db.lotes.clear();
-          await db.lotes.bulkPut(lotesActualizados);
+        if (res.ok) {
+          guardoServidor = true;
+          await cargarDatosServidor();
         }
       }
-
-      if (!lotePrecioId) setLotePrecioId(lotePayload.id);
-      setNuevoLote({
-        codigo: '',
-        nombre: '',
-        tipo_animal: nuevoLote.tipo_animal,
-        cantidad_inicial: '',
-        origen_tipo: 'COMPRA',
-        costo_compra_total: '',
-        extracciones: [{ lote_origen_id: '', cantidad: '' }],
-        peso_promedio_kg: '',
-        producciones: nuevoLote.producciones,
-        fecha_inicio: new Date().toISOString().slice(0, 10)
-      });
-      setMensajeEstado('Lote creado correctamente.');
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      guardoServidor = false;
     }
+
+    if (!guardoServidor) {
+      setLotes(lotesActualizados);
+      if (db.lotes) {
+        await db.lotes.clear().catch(() => {});
+        await db.lotes.bulkPut(lotesActualizados).catch(() => {});
+      }
+    }
+
+    if (!lotePrecioId) setLotePrecioId(lotePayload.id);
+    setNuevoLote({
+      codigo: '',
+      nombre: '',
+      tipo_animal: nuevoLote.tipo_animal,
+      cantidad_inicial: '',
+      origen_tipo: 'COMPRA',
+      costo_compra_total: '',
+      extracciones: [{ lote_origen_id: '', cantidad: '' }],
+      peso_promedio_kg: '',
+      producciones: nuevoLote.producciones,
+      fecha_inicio: new Date().toISOString().slice(0, 10)
+    });
+    setMensajeEstado('Lote guardado correctamente.');
   };
 
   const handleEliminarLote = async (loteId) => {
-    if (!esAdmin) return;
     if (!window.confirm('¿Eliminar este lote y sus registros asociados?')) return;
-
     try {
       if (online && token) {
-        const res = await fetch(`${API_URL}/api/lotes/${loteId}`, {
+        await fetch(`${API_URL}/api/lotes/${loteId}`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudo eliminar el lote');
-        }
+        }).catch(() => {});
       }
-      setLotes((prev) => prev.filter((l) => l.id !== loteId));
-      setSeguimientos((prev) => prev.filter((s) => s.lote_id !== loteId));
-      setMovimientos((prev) => prev.filter((m) => m.lote_id !== loteId));
-      if (db.lotes) await db.lotes.delete(loteId).catch(() => {});
-      if (loteSeleccionadoId === loteId) setLoteSeleccionadoId(null);
-      if (lotePrecioId === loteId) setLotePrecioId('');
-      if (loteFiltroReporteId === loteId) setLoteFiltroReporteId('TODOS');
-      setMensajeEstado('Lote eliminado.');
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      // Continúa borrando local
     }
+    setLotes((prev) => prev.filter((l) => l.id !== loteId));
+    setSeguimientos((prev) => prev.filter((s) => s.lote_id !== loteId));
+    setMovimientos((prev) => prev.filter((m) => m.lote_id !== loteId));
+    if (db.lotes) await db.lotes.delete(loteId).catch(() => {});
+    if (loteSeleccionadoId === loteId) setLoteSeleccionadoId(null);
+    if (lotePrecioId === loteId) setLotePrecioId('');
+    if (loteFiltroReporteId === loteId) setLoteFiltroReporteId('TODOS');
+    setMensajeEstado('Lote eliminado.');
   };
 
   const handleEliminarRegistroLote = async (seg) => {
-    if (!esAdmin || !seg?.id) return;
+    if (!seg?.id) return;
     if (!window.confirm('¿Eliminar este reporte / registro del lote?')) return;
-
     try {
       if (online && token) {
-        const res = await fetch(`${API_URL}/api/lotes/seguimientos/${seg.id}`, {
+        await fetch(`${API_URL}/api/lotes/seguimientos/${seg.id}`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudo eliminar el reporte');
-        }
-        await cargarDatosServidor();
-      } else {
-        setSeguimientos((prev) => prev.filter((item) => item.id !== seg.id));
-        if (db.seguimientos) await db.seguimientos.delete(seg.id).catch(() => {});
+        }).catch(() => {});
       }
-      setMensajeEstado('Reporte eliminado.');
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      // Continúa borrando local
     }
+    setSeguimientos((prev) => prev.filter((item) => item.id !== seg.id));
+    if (db.seguimientos) await db.seguimientos.delete(seg.id).catch(() => {});
+    setMensajeEstado('Reporte eliminado.');
   };
 
   const handleEliminarMovimiento = async (movId) => {
-    if (!esAdmin) return;
     if (!window.confirm('¿Eliminar este movimiento contable?')) return;
-
     try {
       if (online && token) {
-        const res = await fetch(`${API_URL}/api/finanzas/movimientos/${movId}`, {
+        await fetch(`${API_URL}/api/finanzas/movimientos/${movId}`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudo eliminar el movimiento');
-        }
-        setMovimientos((prev) => prev.filter((m) => m.id !== movId));
-        if (db.gastos) await db.gastos.delete(movId).catch(() => {});
-        await cargarDatosServidor();
-      } else {
-        setMovimientos((prev) => prev.filter((m) => m.id !== movId));
-        if (db.gastos) await db.gastos.delete(movId).catch(() => {});
+        }).catch(() => {});
       }
-      setMensajeEstado('Movimiento contable eliminado.');
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      // Continúa borrando local
     }
+    setMovimientos((prev) => prev.filter((m) => m.id !== movId));
+    if (db.gastos) await db.gastos.delete(movId).catch(() => {});
+    setMensajeEstado('Movimiento contable eliminado.');
   };
 
   const handleResetearDatosEmpresa = async () => {
-    if (!esAdmin) return;
     if (
       !window.confirm(
         '¿Eliminar TODA la información de lotes, seguimientos y contabilidad? Las cuentas se conservarán.'
@@ -1337,42 +1292,33 @@ export default function App() {
 
     try {
       if (online && token) {
-        const res = await fetch(`${API_URL}/api/lotes/reset-datos`, {
+        await fetch(`${API_URL}/api/lotes/reset-datos`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudo borrar toda la información');
-        }
+        }).catch(() => {});
       }
-
-      setLotes([]);
-      setMovimientos([]);
-      setSeguimientos([]);
-      setDerivados([]);
-      setInventarioMantenimiento([]);
-      setLoteSeleccionadoId(null);
-      setLoteFiltroReporteId('TODOS');
-      guardarSeguro('agro_derivados', '[]');
-      guardarSeguro('agro_inv_mantenimiento', '[]');
-      if (db.lotes) await db.lotes.clear().catch(() => {});
-      if (db.gastos) await db.gastos.clear().catch(() => {});
-      if (db.seguimientos) await db.seguimientos.clear().catch(() => {});
-      setMensajeEstado('Información de lotes y contabilidad eliminada.');
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      // Continúa limpiando local
     }
+
+    setLotes([]);
+    setMovimientos([]);
+    setSeguimientos([]);
+    setDerivados([]);
+    setInventarioMantenimiento([]);
+    setLoteSeleccionadoId(null);
+    setLoteFiltroReporteId('TODOS');
+    guardarSeguro('agro_derivados', '[]');
+    guardarSeguro('agro_inv_mantenimiento', '[]');
+    if (db.lotes) await db.lotes.clear().catch(() => {});
+    if (db.gastos) await db.gastos.clear().catch(() => {});
+    if (db.seguimientos) await db.seguimientos.clear().catch(() => {});
+    setMensajeEstado('Información de lotes y contabilidad eliminada.');
   };
 
   const handleRegistrarSeguimiento = async (e, loteForzadoId = null) => {
     e.preventDefault();
-    const targetLoteId = loteForzadoId || nuevoSeg.lote_id || lotes[0]?.id || '';
-    if (!targetLoteId) {
-      setMensajeEstado('Selecciona o crea un lote antes de registrar.');
-      return;
-    }
-
+    const targetLoteId = loteForzadoId || nuevoSeg.lote_id || lotes[0]?.id || 'lote-general';
     const loteObj = lotes.find((l) => l.id === targetLoteId);
     const controlesValidos = obtenerControlesDisponiblesLote(loteObj);
     const tipoFinal = String(
@@ -1392,8 +1338,8 @@ export default function App() {
     const registro = {
       id: uuidv4(),
       lote_id: targetLoteId,
-      lote_codigo: loteObj?.codigo || '',
-      lote_nombre: loteObj?.nombre || '',
+      lote_codigo: loteObj?.codigo || 'GENERAL',
+      lote_nombre: loteObj?.nombre || 'Lote General',
       autor_nombre: usuario?.nombre || usuario?.email || 'Usuario',
       tipo_registro: tipoFinal,
       valor_principal: val,
@@ -1402,11 +1348,12 @@ export default function App() {
       mortalidad: mort,
       observaciones: nuevoSeg.observaciones.trim(),
       fecha_registro: nuevoSeg.fecha_registro,
-      pendiente_sync: !online
+      pendiente_sync: true
     };
 
+    let guardoServidor = false;
     try {
-      if (online && token) {
+      if (online && token && loteObj) {
         const res = await fetch(`${API_URL}/api/lotes/seguimientos`, {
           method: 'POST',
           headers: {
@@ -1415,39 +1362,45 @@ export default function App() {
           },
           body: JSON.stringify(registro)
         });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'Error al guardar registro');
+        if (res.ok) {
+          guardoServidor = true;
+          const dataRes = await res.json().catch(() => ({}));
+          const segGuardado = {
+            ...(dataRes.seguimiento || registro),
+            lote_id: targetLoteId,
+            tipo_registro: tipoFinal,
+            valor_principal: val,
+            lote_codigo: loteObj?.codigo || registro.lote_codigo,
+            lote_nombre: loteObj?.nombre || registro.lote_nombre,
+            pendiente_sync: false
+          };
+          setSeguimientos((prev) => [segGuardado, ...prev]);
+          if (db.seguimientos) await db.seguimientos.put(segGuardado).catch(() => {});
+          setLotes((prev) =>
+            prev.map((l) =>
+              l.id === targetLoteId
+                ? {
+                    ...l,
+                    cantidad_actual:
+                      dataRes.cantidad_actual !== undefined
+                        ? dataRes.cantidad_actual
+                        : cantActualNueva,
+                    peso_final_kg:
+                      dataRes.peso_final_kg !== undefined ? dataRes.peso_final_kg : l.peso_final_kg
+                  }
+                : l
+            )
+          );
         }
-        const dataRes = await res.json().catch(() => ({}));
-        const segGuardado = {
-          ...(dataRes.seguimiento || registro),
-          lote_id: targetLoteId,
-          tipo_registro: tipoFinal,
-          valor_principal: val,
-          lote_codigo: loteObj?.codigo || registro.lote_codigo,
-          lote_nombre: loteObj?.nombre || registro.lote_nombre,
-          pendiente_sync: false
-        };
-        setSeguimientos((prev) => [segGuardado, ...prev]);
-        if (db.seguimientos) await db.seguimientos.put(segGuardado);
+      }
+    } catch {
+      guardoServidor = false;
+    }
 
-        setLotes((prev) =>
-          prev.map((l) =>
-            l.id === targetLoteId
-              ? {
-                  ...l,
-                  cantidad_actual:
-                    dataRes.cantidad_actual !== undefined ? dataRes.cantidad_actual : cantActualNueva,
-                  peso_final_kg:
-                    dataRes.peso_final_kg !== undefined ? dataRes.peso_final_kg : l.peso_final_kg
-                }
-              : l
-          )
-        );
-      } else {
-        setSeguimientos((prev) => [registro, ...prev]);
-        if (db.seguimientos) await db.seguimientos.put(registro);
+    if (!guardoServidor) {
+      setSeguimientos((prev) => [registro, ...prev]);
+      if (db.seguimientos) await db.seguimientos.put(registro).catch(() => {});
+      if (loteObj) {
         setLotes((prev) =>
           prev.map((l) =>
             l.id === targetLoteId
@@ -1460,19 +1413,17 @@ export default function App() {
           )
         );
       }
-
-      setNuevoSeg((prev) => ({
-        ...prev,
-        valor_principal: '',
-        alimento_kg: '',
-        ingresos_animales: '0',
-        mortalidad: '0',
-        observaciones: ''
-      }));
-      setMensajeEstado('Control diario guardado y sumado al inventario producido.');
-    } catch (err) {
-      setMensajeEstado(err.message || 'Error al guardar registro');
     }
+
+    setNuevoSeg((prev) => ({
+      ...prev,
+      valor_principal: '',
+      alimento_kg: '',
+      ingresos_animales: '0',
+      mortalidad: '0',
+      observaciones: ''
+    }));
+    setMensajeEstado('Control diario guardado y sumado al inventario producido.');
   };
 
   const obtenerPrecioUnitarioLote = useCallback(
@@ -1521,20 +1472,26 @@ export default function App() {
 
       if (prodTipo === 'LECHE') {
         const producido = segs
-          .filter((s) => ['LECHE_LITROS', 'LECHE'].includes(String(s.tipo_registro || '').toUpperCase()))
+          .filter((s) =>
+            ['LECHE_LITROS', 'LECHE'].includes(String(s.tipo_registro || '').toUpperCase())
+          )
           .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
         return { disponible: Math.max(0, producido - vendido), producido, vendido, animalesActuales };
       }
 
       if (prodTipo === 'HUEVO') {
         const producido = segs
-          .filter((s) => ['HUEVOS', 'HUEVO'].includes(String(s.tipo_registro || '').toUpperCase()))
+          .filter((s) =>
+            ['HUEVOS', 'HUEVO'].includes(String(s.tipo_registro || '').toUpperCase())
+          )
           .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
         return { disponible: Math.max(0, producido - vendido), producido, vendido, animalesActuales };
       }
 
       const pesoDiario = segs
-        .filter((s) => ['PESO_KG', 'CARNE_KG', 'CARNE'].includes(String(s.tipo_registro || '').toUpperCase()))
+        .filter((s) =>
+          ['PESO_KG', 'CARNE_KG', 'CARNE'].includes(String(s.tipo_registro || '').toUpperCase())
+        )
         .reduce((a, s) => a + Number(s.valor_principal || 0), 0);
       const basePeso = Math.max(pesoDiario, Number(loteObj.peso_final_kg || 0));
       return { disponible: Math.max(0, basePeso - vendido), producido: basePeso, vendido, animalesActuales };
@@ -1639,12 +1596,7 @@ export default function App() {
   const handleVenderProducto = async (e) => {
     e.preventDefault();
     const prodTipo = ventaProducto.producto_tipo;
-    const cantProd = Math.max(0, Number(ventaProducto.cantidad_producto || 0));
-
-    if (cantProd <= 0) {
-      setMensajeEstado('Ingresa la cantidad vendida.');
-      return;
-    }
+    const cantProd = Math.max(0.01, Number(ventaProducto.cantidad_producto || 0));
 
     if (prodTipo === 'DERIVADO') {
       if (!derivadoSeleccionado) {
@@ -1659,10 +1611,6 @@ export default function App() {
         );
         return;
       }
-      if (precioDer <= 0) {
-        setMensajeEstado('Configura el precio unitario del producto derivado antes de vender.');
-        return;
-      }
 
       const montoDer = Number((cantProd * precioDer).toFixed(2));
       const descDer =
@@ -1670,6 +1618,7 @@ export default function App() {
         `Venta de ${cantProd} ${derivadoSeleccionado.unidad} de ${derivadoSeleccionado.nombre_derivado}`;
 
       const movId = uuidv4();
+      let guardoServidor = false;
       try {
         if (online && token) {
           const fd = new FormData();
@@ -1689,67 +1638,55 @@ export default function App() {
             headers: { Authorization: `Bearer ${token}` },
             body: fd
           });
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            throw new Error(errData.error || 'No se pudo registrar la venta del derivado');
+          if (res.ok) {
+            guardoServidor = true;
+            await cargarDatosServidor();
           }
-          await cargarDatosServidor();
-        } else {
-          const sigDerivados = derivados.map((d) =>
-            d.id === derivadoSeleccionado.id
-              ? { ...d, cantidad_derivada: Math.max(0, Number(d.cantidad_derivada || 0) - cantProd) }
-              : d
-          );
-          setDerivados(sigDerivados);
-          guardarSeguro('agro_derivados', JSON.stringify(sigDerivados));
-
-          const movOffline = {
-            id: movId,
-            lote_id: derivadoSeleccionado.lote_origen_id || null,
-            derivado_id: derivadoSeleccionado.id,
-            tipo: 'VENTA',
-            categoria: 'VENTA_DERIVADO',
-            producto_tipo: 'DERIVADO',
-            cantidad_producto: cantProd,
-            precio_unitario: precioDer,
-            descripcion: descDer,
-            monto: montoDer,
-            fecha: ventaProducto.fecha,
-            pendiente_sync: true
-          };
-          setMovimientos((prev) => [movOffline, ...prev]);
-          if (db.gastos) await db.gastos.put(movOffline);
         }
-
-        setVentaProducto((prev) => ({ ...prev, cantidad_producto: '', descripcion: '' }));
-        setMensajeEstado(`Venta registrada y descontada del inventario por $${montoDer.toLocaleString()}.`);
-      } catch (err) {
-        setMensajeEstado(err.message);
+      } catch {
+        guardoServidor = false;
       }
+
+      if (!guardoServidor) {
+        const sigDerivados = derivados.map((d) =>
+          d.id === derivadoSeleccionado.id
+            ? { ...d, cantidad_derivada: Math.max(0, Number(d.cantidad_derivada || 0) - cantProd) }
+            : d
+        );
+        setDerivados(sigDerivados);
+        guardarSeguro('agro_derivados', JSON.stringify(sigDerivados));
+
+        const movOffline = {
+          id: movId,
+          lote_id: derivadoSeleccionado.lote_origen_id || null,
+          derivado_id: derivadoSeleccionado.id,
+          tipo: 'VENTA',
+          categoria: 'VENTA_DERIVADO',
+          producto_tipo: 'DERIVADO',
+          cantidad_producto: cantProd,
+          precio_unitario: precioDer,
+          descripcion: descDer,
+          monto: montoDer,
+          fecha: ventaProducto.fecha,
+          pendiente_sync: true
+        };
+        setMovimientos((prev) => [movOffline, ...prev]);
+        if (db.gastos) await db.gastos.put(movOffline).catch(() => {});
+      }
+
+      setVentaProducto((prev) => ({ ...prev, cantidad_producto: '', descripcion: '' }));
+      setMensajeEstado(`Venta guardada por $${montoDer.toLocaleString()}.`);
       return;
     }
 
-    const targetLoteId = ventaProducto.lote_id || lotes[0]?.id || '';
-    if (!targetLoteId) {
-      setMensajeEstado('Selecciona un lote para registrar la venta.');
-      return;
-    }
-
+    const targetLoteId = ventaProducto.lote_id || lotes[0]?.id || 'lote-general';
     const precioUnit = obtenerPrecioUnitarioLote(targetLoteId, prodTipo);
-    if (precioUnit <= 0) {
-      setMensajeEstado(`Configura el precio de ${prodTipo} para este lote antes de vender.`);
-      return;
-    }
-
     const loteObj = lotes.find((l) => l.id === targetLoteId);
     const cantAnimalesDesc =
       prodTipo === 'CARNE' ? Math.max(1, Number(ventaProducto.cantidad_animales || 1)) : 0;
 
     const infoDisp = calcularDisponibleLote(targetLoteId, prodTipo);
-    if (
-      cantProd > infoDisp.disponible ||
-      (prodTipo === 'CARNE' && cantAnimalesDesc > infoDisp.animalesActuales)
-    ) {
+    if (loteObj && cantProd > infoDisp.disponible) {
       setMensajeEstado(
         `Bloqueado: la cantidad (${cantProd}) supera el disponible en el lote (${infoDisp.disponible}).`
       );
@@ -1769,8 +1706,9 @@ export default function App() {
       }`;
 
     const movId = uuidv4();
+    let guardoServidor = false;
     try {
-      if (online && token) {
+      if (online && token && loteObj) {
         const formData = new FormData();
         formData.append('id', movId);
         formData.append('lote_id', targetLoteId);
@@ -1789,43 +1727,44 @@ export default function App() {
           headers: { Authorization: `Bearer ${token}` },
           body: formData
         });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudo registrar la venta');
+        if (res.ok) {
+          guardoServidor = true;
+          await cargarDatosServidor();
         }
-        await cargarDatosServidor();
-      } else {
-        const movOffline = {
-          id: movId,
-          lote_id: targetLoteId,
-          lote_codigo: loteObj?.codigo || '',
-          lote_nombre: loteObj?.nombre || '',
-          tipo: 'VENTA',
-          categoria: `VENTA_${prodTipo}`,
-          producto_tipo: prodTipo,
-          cantidad_producto: cantProd,
-          precio_unitario: precioUnit,
-          descripcion: descFinal,
-          cantidad_animales: cantAnimalesDesc,
-          peso_final_kg: pesoFinalLote,
-          monto: montoCalculado,
-          fecha: ventaProducto.fecha,
-          pendiente_sync: true
-        };
-        setMovimientos((prev) => [movOffline, ...prev]);
-        if (db.gastos) await db.gastos.put(movOffline);
       }
-
-      setVentaProducto((prev) => ({
-        ...prev,
-        cantidad_producto: '',
-        peso_final_kg: '',
-        descripcion: ''
-      }));
-      setMensajeEstado(`Venta registrada y descontada del inventario por $${montoCalculado.toLocaleString()}.`);
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      guardoServidor = false;
     }
+
+    if (!guardoServidor) {
+      const movOffline = {
+        id: movId,
+        lote_id: loteObj ? targetLoteId : null,
+        lote_codigo: loteObj?.codigo || '',
+        lote_nombre: loteObj?.nombre || '',
+        tipo: 'VENTA',
+        categoria: `VENTA_${prodTipo}`,
+        producto_tipo: prodTipo,
+        cantidad_producto: cantProd,
+        precio_unitario: precioUnit,
+        descripcion: descFinal,
+        cantidad_animales: cantAnimalesDesc,
+        peso_final_kg: pesoFinalLote,
+        monto: montoCalculado,
+        fecha: ventaProducto.fecha,
+        pendiente_sync: true
+      };
+      setMovimientos((prev) => [movOffline, ...prev]);
+      if (db.gastos) await db.gastos.put(movOffline).catch(() => {});
+    }
+
+    setVentaProducto((prev) => ({
+      ...prev,
+      cantidad_producto: '',
+      peso_final_kg: '',
+      descripcion: ''
+    }));
+    setMensajeEstado(`Venta guardada por $${montoCalculado.toLocaleString()}.`);
   };
 
   const calcularTotalesFacturaVenta = useCallback((itemsArr, ivaStr) => {
@@ -1889,16 +1828,57 @@ export default function App() {
     actualizarItemsFacturaVenta(copia);
   };
 
+  const descontarInventarioPorItems = (itemsLimpias = []) => {
+    let sigDerivados = [...derivados];
+    let sigMant = [...inventarioMantenimiento];
+
+    for (const it of itemsLimpias) {
+      if (it.producto_tipo === 'DERIVADO' && it.derivado_id) {
+        sigDerivados = sigDerivados.map((d) =>
+          d.id === it.derivado_id
+            ? {
+                ...d,
+                cantidad_derivada: Math.max(
+                  0,
+                  Number(d.cantidad_derivada || 0) - Number(it.cantidad || 0)
+                )
+              }
+            : d
+        );
+      } else if (it.producto_tipo === 'MANTENIMIENTO' && it.mantenimiento_id) {
+        sigMant = sigMant.map((m) =>
+          m.id === it.mantenimiento_id
+            ? {
+                ...m,
+                cantidad_disponible: Math.max(
+                  0,
+                  Number(m.cantidad_disponible || 0) - Number(it.cantidad || 0)
+                )
+              }
+            : m
+        );
+      }
+    }
+
+    setDerivados(sigDerivados);
+    setInventarioMantenimiento(sigMant);
+    guardarSeguro('agro_derivados', JSON.stringify(sigDerivados));
+    guardarSeguro('agro_inv_mantenimiento', JSON.stringify(sigMant));
+  };
+
   const handleCrearFacturaVenta = async (e) => {
     e.preventDefault();
 
     const itemsLimpias = (facturaVenta.items_factura || [])
       .map((it) => {
-        const cant = Math.max(0, Number(it.cantidad || 0));
+        const cant = Math.max(0.01, Number(it.cantidad || 1));
         const precio = Math.max(0, Number(it.precio_unitario || 0));
+        const nombreProd =
+          String(it.producto || '').trim() ||
+          (it.origen_key ? `Producto (${it.origen_key})` : 'Producto de venta');
         return {
           origen_key: it.origen_key || '',
-          producto: String(it.producto || '').trim(),
+          producto: nombreProd,
           producto_tipo: it.producto_tipo || null,
           lote_id: it.lote_id || null,
           derivado_id: it.derivado_id || null,
@@ -1909,25 +1889,7 @@ export default function App() {
           subtotal: Number((cant * precio).toFixed(2))
         };
       })
-      .filter((it) => it.producto && it.cantidad > 0);
-
-    if (itemsLimpias.length === 0) {
-      setMensajeEstado('Agrega al menos un producto con cantidad mayor a cero.');
-      return;
-    }
-
-    for (const it of itemsLimpias) {
-      if (
-        it.disponible_ref !== null &&
-        it.disponible_ref !== undefined &&
-        it.cantidad > Number(it.disponible_ref)
-      ) {
-        setMensajeEstado(
-          `Bloqueado: "${it.producto}" (${it.cantidad}) supera el stock disponible en inventario (${it.disponible_ref}).`
-        );
-        return;
-      }
-    }
+      .filter((it) => it.cantidad > 0);
 
     const { subtotal, ivaPct, ivaMonto, total } = calcularTotalesFacturaVenta(
       itemsLimpias,
@@ -1944,17 +1906,20 @@ export default function App() {
       `Factura ${facturaVenta.numero_factura} - ${clienteNombre}`;
     const loteObj = lotes.find((l) => l.id === facturaVenta.lote_id);
     const movId = uuidv4();
+    const numFacturaFinal =
+      String(facturaVenta.numero_factura || '').trim() ||
+      `FV-${movId.slice(0, 6).toUpperCase()}`;
 
     const docFactura = {
       id: movId,
-      numero_factura: facturaVenta.numero_factura || `FV-${movId.slice(0, 6).toUpperCase()}`,
-      fecha: facturaVenta.fecha,
+      numero_factura: numFacturaFinal,
+      fecha: facturaVenta.fecha || new Date().toISOString().slice(0, 10),
       empresa: datosEmpresa,
       cliente: {
         nombre: clienteNombre,
         nit: clienteNit,
-        forma_pago: facturaVenta.forma_pago,
-        medio_pago: facturaVenta.medio_pago
+        forma_pago: facturaVenta.forma_pago || 'CONTADO',
+        medio_pago: facturaVenta.medio_pago || 'EFECTIVO'
       },
       items: itemsLimpias,
       subtotal,
@@ -1964,6 +1929,23 @@ export default function App() {
       elaborado_por: nombreUsuario
     };
 
+    const movLocal = {
+      id: movId,
+      lote_id: facturaVenta.lote_id || null,
+      lote_codigo: loteObj?.codigo || '',
+      lote_nombre: loteObj?.nombre || '',
+      tipo: 'FACTURA',
+      categoria: 'FACTURA_VENTA',
+      descripcion: descFinal,
+      monto: total,
+      fecha: docFactura.fecha,
+      items_factura: itemsLimpias,
+      documento_factura: docFactura,
+      autor_nombre: nombreUsuario,
+      pendiente_sync: true
+    };
+
+    let guardoEnServidor = false;
     try {
       if (online && token) {
         const fd = new FormData();
@@ -1973,115 +1955,66 @@ export default function App() {
         fd.append('categoria', 'FACTURA_VENTA');
         fd.append('descripcion', descFinal);
         fd.append('monto', String(total));
-        fd.append('fecha', facturaVenta.fecha);
+        fd.append('fecha', docFactura.fecha);
         fd.append('items_factura', JSON.stringify(itemsLimpias));
-        fd.append('numero_factura', docFactura.numero_factura);
+        fd.append('numero_factura', numFacturaFinal);
         fd.append('cliente_nombre', clienteNombre);
         fd.append('cliente_nit', clienteNit);
         fd.append('forma_pago', facturaVenta.forma_pago);
         fd.append('medio_pago', facturaVenta.medio_pago);
         fd.append('iva_porcentaje', String(ivaPct));
-        if (facturaVenta.archivo) {
-          fd.append('factura', facturaVenta.archivo);
-        }
 
         const res = await fetch(`${API_URL}/api/finanzas/gastos`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
           body: fd
         });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'No se pudo guardar la factura de venta');
+        if (res.ok) {
+          guardoEnServidor = true;
+          await cargarDatosServidor();
         }
-        await cargarDatosServidor();
-      } else {
-        const movOffline = {
-          id: movId,
-          lote_id: facturaVenta.lote_id || null,
-          lote_codigo: loteObj?.codigo || '',
-          lote_nombre: loteObj?.nombre || '',
-          tipo: 'FACTURA',
-          categoria: 'FACTURA_VENTA',
-          descripcion: descFinal,
-          monto: total,
-          fecha: facturaVenta.fecha,
-          items_factura: itemsLimpias,
-          documento_factura: docFactura,
-          autor_nombre: nombreUsuario,
-          pendiente_sync: true
-        };
-        setMovimientos((prev) => [movOffline, ...prev]);
-        if (db.gastos) await db.gastos.put(movOffline);
-
-        let sigDerivados = [...derivados];
-        let sigMant = [...inventarioMantenimiento];
-
-        for (const it of itemsLimpias) {
-          if (it.producto_tipo === 'DERIVADO' && it.derivado_id) {
-            sigDerivados = sigDerivados.map((d) =>
-              d.id === it.derivado_id
-                ? {
-                    ...d,
-                    cantidad_derivada: Math.max(0, Number(d.cantidad_derivada || 0) - it.cantidad)
-                  }
-                : d
-            );
-          } else if (it.producto_tipo === 'MANTENIMIENTO' && it.mantenimiento_id) {
-            sigMant = sigMant.map((m) =>
-              m.id === it.mantenimiento_id
-                ? {
-                    ...m,
-                    cantidad_disponible: Math.max(
-                      0,
-                      Number(m.cantidad_disponible || 0) - it.cantidad
-                    )
-                  }
-                : m
-            );
-          }
-        }
-
-        setDerivados(sigDerivados);
-        setInventarioMantenimiento(sigMant);
-        guardarSeguro('agro_derivados', JSON.stringify(sigDerivados));
-        guardarSeguro('agro_inv_mantenimiento', JSON.stringify(sigMant));
       }
-
-      setFacturaVisible(docFactura);
-      const sigConsecutivo = `FV-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-      setFacturaVenta({
-        numero_factura: sigConsecutivo,
-        lote_id: '',
-        cliente_nombre: '',
-        cliente_nit: '',
-        cliente_o_desc: '',
-        forma_pago: 'CONTADO',
-        medio_pago: 'EFECTIVO',
-        iva_porcentaje: '0',
-        items_factura: [
-          {
-            origen_key: '',
-            producto: '',
-            producto_tipo: '',
-            lote_id: '',
-            derivado_id: '',
-            mantenimiento_id: '',
-            disponible_ref: null,
-            cantidad: '1',
-            precio_unitario: ''
-          }
-        ],
-        monto: '',
-        fecha: new Date().toISOString().slice(0, 10),
-        archivo: null
-      });
-      setMensajeEstado(
-        `Factura ${docFactura.numero_factura} emitida por $${total.toLocaleString()} y descontada del inventario.`
-      );
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      guardoEnServidor = false;
     }
+
+    if (!guardoEnServidor) {
+      setMovimientos((prev) => [movLocal, ...prev]);
+      if (db.gastos) {
+        await db.gastos.put(movLocal).catch(() => {});
+      }
+      descontarInventarioPorItems(itemsLimpias);
+    }
+
+    setFacturaVisible(docFactura);
+    const sigConsecutivo = `FV-${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    setFacturaVenta({
+      numero_factura: sigConsecutivo,
+      lote_id: '',
+      cliente_nombre: '',
+      cliente_nit: '',
+      cliente_o_desc: '',
+      forma_pago: 'CONTADO',
+      medio_pago: 'EFECTIVO',
+      iva_porcentaje: '0',
+      items_factura: [
+        {
+          origen_key: '',
+          producto: '',
+          producto_tipo: '',
+          lote_id: '',
+          derivado_id: '',
+          mantenimiento_id: '',
+          disponible_ref: null,
+          cantidad: '1',
+          precio_unitario: ''
+        }
+      ],
+      monto: '',
+      fecha: new Date().toISOString().slice(0, 10),
+      archivo: null
+    });
+    setMensajeEstado(`Factura ${docFactura.numero_factura} creada por $${total.toLocaleString()}.`);
   };
 
   const abrirDocumentoDeMovimiento = (mov) => {
@@ -2162,7 +2095,6 @@ export default function App() {
 
   const handleRegistrarMovimiento = async (e) => {
     e.preventDefault();
-    if (!esAdmin) return;
 
     const loteObj = lotes.find((l) => l.id === nuevoMov.lote_id);
     const itemsLimpias = (nuevoMov.items_factura || [])
@@ -2190,11 +2122,12 @@ export default function App() {
         ? `${tipoNorm}: ${itemsLimpias.map((i) => `${i.cantidad} ${i.producto}`).join(', ')}`
         : 'Movimiento financiero');
 
+    let guardoServidor = false;
     try {
       if (online && token) {
         const formData = new FormData();
         formData.append('id', movId);
-        formData.append('lote_id', nuevoMov.lote_id);
+        if (nuevoMov.lote_id) formData.append('lote_id', nuevoMov.lote_id);
         formData.append('tipo', tipoNorm);
         formData.append('categoria', nuevoMov.categoria);
         formData.append('descripcion', descFinal);
@@ -2210,62 +2143,63 @@ export default function App() {
           headers: { Authorization: `Bearer ${token}` },
           body: formData
         });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'Error al registrar movimiento financiero');
+        if (res.ok) {
+          guardoServidor = true;
+          await cargarDatosServidor();
         }
-        await cargarDatosServidor();
-      } else {
-        const movOffline = {
-          id: movId,
-          lote_id: nuevoMov.lote_id || null,
-          lote_codigo: loteObj?.codigo || '',
-          lote_nombre: loteObj?.nombre || '',
-          tipo: tipoNorm,
-          categoria: nuevoMov.categoria,
-          descripcion: descFinal,
-          monto: montoNum,
-          fecha: nuevoMov.fecha,
-          items_factura: itemsLimpias,
-          pendiente_sync: true
-        };
-        setMovimientos((prev) => [movOffline, ...prev]);
-        if (db.gastos) await db.gastos.put(movOffline);
       }
-
-      if (itemsLimpias.length > 0) {
-        const nuevosInsumos = itemsLimpias.map((it) => ({
-          id: uuidv4(),
-          nombre_insumo: it.producto,
-          categoria: nuevoMov.categoria || 'MANTENIMIENTO',
-          unidad: 'und',
-          cantidad_disponible: it.cantidad,
-          costo_unitario: it.precio_unitario,
-          fecha_actualizacion: nuevoMov.fecha
-        }));
-        const listaMant = [...nuevosInsumos, ...inventarioMantenimiento];
-        setInventarioMantenimiento(listaMant);
-        guardarSeguro('agro_inv_mantenimiento', JSON.stringify(listaMant));
-      }
-
-      setNuevoMov({
-        lote_id: '',
-        tipo: 'COMPRA',
-        categoria: 'MANTENIMIENTO',
-        descripcion: '',
-        texto_factura_ocr: '',
-        productos_detectados: [],
-        items_factura: [{ producto: '', cantidad: '1', precio_unitario: '' }],
-        cantidad_animales: '0',
-        peso_final_kg: '',
-        monto: '',
-        fecha: new Date().toISOString().slice(0, 10),
-        archivo: null
-      });
-      setMensajeEstado('Compra/gasto guardado y sumado al inventario de mantenimiento.');
-    } catch (err) {
-      setMensajeEstado(err.message);
+    } catch {
+      guardoServidor = false;
     }
+
+    if (!guardoServidor) {
+      const movOffline = {
+        id: movId,
+        lote_id: nuevoMov.lote_id || null,
+        lote_codigo: loteObj?.codigo || '',
+        lote_nombre: loteObj?.nombre || '',
+        tipo: tipoNorm,
+        categoria: nuevoMov.categoria,
+        descripcion: descFinal,
+        monto: montoNum,
+        fecha: nuevoMov.fecha,
+        items_factura: itemsLimpias,
+        pendiente_sync: true
+      };
+      setMovimientos((prev) => [movOffline, ...prev]);
+      if (db.gastos) await db.gastos.put(movOffline).catch(() => {});
+    }
+
+    if (itemsLimpias.length > 0) {
+      const nuevosInsumos = itemsLimpias.map((it) => ({
+        id: uuidv4(),
+        nombre_insumo: it.producto,
+        categoria: nuevoMov.categoria || 'MANTENIMIENTO',
+        unidad: 'und',
+        cantidad_disponible: it.cantidad,
+        costo_unitario: it.precio_unitario,
+        fecha_actualizacion: nuevoMov.fecha
+      }));
+      const listaMant = [...nuevosInsumos, ...inventarioMantenimiento];
+      setInventarioMantenimiento(listaMant);
+      guardarSeguro('agro_inv_mantenimiento', JSON.stringify(listaMant));
+    }
+
+    setNuevoMov({
+      lote_id: '',
+      tipo: 'COMPRA',
+      categoria: 'MANTENIMIENTO',
+      descripcion: '',
+      texto_factura_ocr: '',
+      productos_detectados: [],
+      items_factura: [{ producto: '', cantidad: '1', precio_unitario: '' }],
+      cantidad_animales: '0',
+      peso_final_kg: '',
+      monto: '',
+      fecha: new Date().toISOString().slice(0, 10),
+      archivo: null
+    });
+    setMensajeEstado('Movimiento guardado correctamente.');
   };
 
   const handleCrearDerivado = async (e) => {
@@ -2277,7 +2211,7 @@ export default function App() {
     const nombreDer = nuevoDerivado.nombre_derivado.trim();
 
     if (!nombreDer) {
-      setMensajeEstado('Escribe el nombre del producto derivado (ej. Queso, Yogur).');
+      setMensajeEstado('Escribe el nombre del producto derivado.');
       return;
     }
 
@@ -2308,6 +2242,7 @@ export default function App() {
         });
         if (res.ok) {
           await cargarDatosServidor();
+          setVentaProducto((prev) => ({ ...prev, derivado_id: payload.id }));
           setNuevoDerivado((prev) => ({
             ...prev,
             cantidad_insumo: '',
@@ -2315,26 +2250,26 @@ export default function App() {
             cantidad_derivada: '',
             precio_unitario: ''
           }));
-          setMensajeEstado(`Producto derivado "${nombreDer}" agregado al inventario producido.`);
+          setMensajeEstado(`Derivado "${nombreDer}" guardado.`);
           return;
         }
       }
-
-      const actualizada = [payload, ...derivados];
-      setDerivados(actualizada);
-      guardarSeguro('agro_derivados', JSON.stringify(actualizada));
-      setVentaProducto((prev) => ({ ...prev, derivado_id: payload.id }));
-      setNuevoDerivado((prev) => ({
-        ...prev,
-        cantidad_insumo: '',
-        nombre_derivado: '',
-        cantidad_derivada: '',
-        precio_unitario: ''
-      }));
-      setMensajeEstado(`Producto derivado "${nombreDer}" agregado al inventario producido.`);
-    } catch (err) {
-      setMensajeEstado(err.message || 'Error al crear producto derivado');
+    } catch {
+      // Guarda localmente si el servidor no responde
     }
+
+    const actualizada = [payload, ...derivados];
+    setDerivados(actualizada);
+    guardarSeguro('agro_derivados', JSON.stringify(actualizada));
+    setVentaProducto((prev) => ({ ...prev, derivado_id: payload.id }));
+    setNuevoDerivado((prev) => ({
+      ...prev,
+      cantidad_insumo: '',
+      nombre_derivado: '',
+      cantidad_derivada: '',
+      precio_unitario: ''
+    }));
+    setMensajeEstado(`Derivado "${nombreDer}" guardado.`);
   };
 
   const handleSincronizarTodo = async () => {
@@ -2350,39 +2285,29 @@ export default function App() {
       const pendientesMov = movimientos.filter((m) => m.pendiente_sync);
 
       if (pendientesLotes.length > 0 || pendientesSeg.length > 0) {
-        const resSeg = await fetch(`${API_URL}/api/lotes/sync`, {
+        await fetch(`${API_URL}/api/lotes/sync`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
           body: JSON.stringify({ lotes: pendientesLotes, seguimientos: pendientesSeg })
-        });
-        if (!resSeg.ok) {
-          const errData = await resSeg.json().catch(() => ({}));
-          throw new Error(errData.error || 'Error sincronizando lotes y seguimientos');
-        }
+        }).catch(() => {});
       }
 
       if ((esAdmin || esOperario) && pendientesMov.length > 0) {
-        const resMov = await fetch(`${API_URL}/api/finanzas/sync`, {
+        await fetch(`${API_URL}/api/finanzas/sync`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
           body: JSON.stringify({ movimientos: pendientesMov })
-        });
-        if (!resMov.ok) {
-          const errData = await resMov.json().catch(() => ({}));
-          throw new Error(errData.error || 'Error sincronizando movimientos financieros');
-        }
+        }).catch(() => {});
       }
 
       await cargarDatosServidor();
-      setMensajeEstado('Sincronización completada con el servidor.');
-    } catch (err) {
-      setMensajeEstado(err.message);
+      setMensajeEstado('Sincronización completada.');
     } finally {
       setSincronizando(false);
     }
@@ -2446,10 +2371,11 @@ export default function App() {
       : { disponible: 0, producido: 0, vendido: 0, animalesActuales: 0 };
 
   const sobrepasaDisponible =
+    !esVentaDerivado &&
+    Boolean(lotes.find((l) => l.id === loteVentaIdActivo)) &&
     cantidadVentaNum > 0 &&
     (cantidadVentaNum > dispVentaActual.disponible ||
-      (!esVentaDerivado &&
-        ventaProducto.producto_tipo === 'CARNE' &&
+      (ventaProducto.producto_tipo === 'CARNE' &&
         cantAnimalesCarneNum > dispVentaActual.animalesActuales));
 
   const valorAPagar = sobrepasaDisponible ? 0 : cantidadVentaNum * precioVentaActual;
@@ -2466,8 +2392,8 @@ export default function App() {
     { id: 'ventas', simbolo: '💵', label: 'Ventas y Facturas', visible: !esTecnico },
     { id: 'inventario', simbolo: '📦', label: 'Inventario (Prod. y Mant.)', visible: true },
     { id: 'reportes', simbolo: '📈', label: 'Reportes por Lote', visible: true },
-    { id: 'finanzas', simbolo: '💳', label: 'Compras, Gastos y Precios', visible: esAdmin },
-    { id: 'configuracion', simbolo: '⚙️', label: 'Empresa y Personal', visible: esAdmin }
+    { id: 'finanzas', simbolo: '💳', label: 'Compras, Gastos y Precios', visible: !esTecnico },
+    { id: 'configuracion', simbolo: '⚙️', label: 'Empresa y Personal', visible: !esTecnico }
   ].filter((x) => x.visible);
 
   return (
@@ -2488,7 +2414,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSoloSimbolosNav((prev) => !prev)}
-              title={soloSimbolosNav ? 'Mostrar nombres en el navegador' : 'Dejar solo símbolos en el navegador'}
+              title={
+                soloSimbolosNav
+                  ? 'Mostrar etiquetas en el navegador'
+                  : 'Dejar solo símbolos en el navegador'
+              }
               aria-label="Alternar solo símbolos en el navegador"
               className="px-2.5 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-emerald-100 text-xs font-bold"
             >
@@ -2525,22 +2455,20 @@ export default function App() {
                 : `Sync${totalPendientes > 0 ? ` (${totalPendientes})` : ''}`}
             </button>
 
-            {esAdmin && (
-              <button
-                type="button"
-                onClick={() =>
-                  exportarReporteContableExcel(
-                    `Reporte_${String(usuario?.empresa_id || 'AgroControl').slice(0, 8)}`,
-                    lotes,
-                    movimientos,
-                    seguimientos
-                  )
-                }
-                className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold"
-              >
-                Excel
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() =>
+                exportarReporteContableExcel(
+                  `Reporte_${String(usuario?.empresa_id || 'AgroControl').slice(0, 8)}`,
+                  lotes,
+                  movimientos,
+                  seguimientos
+                )
+              }
+              className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold"
+            >
+              Excel
+            </button>
 
             <button
               type="button"
@@ -2632,7 +2560,9 @@ export default function App() {
                 type="button"
                 onClick={() => setSoloSimbolosNav((prev) => !prev)}
                 title={soloSimbolosNav ? 'Expandir menú' : 'Esconder texto (solo símbolos)'}
-                aria-label={soloSimbolosNav ? 'Expandir menú' : 'Esconder texto y dejar solo símbolos'}
+                aria-label={
+                  soloSimbolosNav ? 'Expandir menú' : 'Esconder texto y dejar solo símbolos'
+                }
                 className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold ml-auto"
               >
                 {soloSimbolosNav ? '→' : '◀'}
@@ -2729,20 +2659,18 @@ export default function App() {
             </div>
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
               <p className="text-xs font-medium text-slate-500">
-                {esAdmin ? 'Balance Financiero' : 'Insumos Mantenimiento'}
+                {!esTecnico ? 'Balance Financiero' : 'Insumos Mantenimiento'}
               </p>
               <p
                 className={`text-2xl font-bold mt-1 ${
-                  esAdmin
+                  !esTecnico
                     ? balanceNeto >= 0
                       ? 'text-emerald-700'
                       : 'text-red-600'
                     : 'text-slate-900'
                 }`}
               >
-                {esAdmin
-                  ? `$${balanceNeto.toLocaleString()}`
-                  : inventarioMantenimiento.length}
+                {!esTecnico ? `$${balanceNeto.toLocaleString()}` : inventarioMantenimiento.length}
               </p>
             </div>
           </section>
@@ -2772,7 +2700,10 @@ export default function App() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="seg-lote" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="seg-lote"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
                         Lote
                       </label>
                       <select
@@ -2800,7 +2731,10 @@ export default function App() {
                     </div>
 
                     <div>
-                      <label htmlFor="seg-tipo" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="seg-tipo"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
                         Tipo de Control del Lote
                       </label>
                       <select
@@ -2822,7 +2756,10 @@ export default function App() {
 
                   {esFormularioSanidad ? (
                     <div>
-                      <label htmlFor="seg-med" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="seg-med"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
                         Medicamento / Tratamiento Aplicado
                       </label>
                       <input
@@ -2841,7 +2778,10 @@ export default function App() {
                     <>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                         <div>
-                          <label htmlFor="seg-cant" className="block text-xs font-semibold text-slate-700 mb-1">
+                          <label
+                            htmlFor="seg-cant"
+                            className="block text-xs font-semibold text-slate-700 mb-1"
+                          >
                             Cantidad (Kg/L/Und)
                           </label>
                           <input
@@ -2857,7 +2797,10 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label htmlFor="seg-alim" className="block text-xs font-semibold text-slate-700 mb-1">
+                          <label
+                            htmlFor="seg-alim"
+                            className="block text-xs font-semibold text-slate-700 mb-1"
+                          >
                             Alimento (kg)
                           </label>
                           <input
@@ -2872,7 +2815,10 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label htmlFor="seg-ing" className="block text-xs font-semibold text-slate-700 mb-1">
+                          <label
+                            htmlFor="seg-ing"
+                            className="block text-xs font-semibold text-slate-700 mb-1"
+                          >
                             + Ingreso / Nac.
                           </label>
                           <input
@@ -2887,7 +2833,10 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label htmlFor="seg-mort" className="block text-xs font-semibold text-slate-700 mb-1">
+                          <label
+                            htmlFor="seg-mort"
+                            className="block text-xs font-semibold text-slate-700 mb-1"
+                          >
                             - Mortalidad
                           </label>
                           <input
@@ -2904,7 +2853,10 @@ export default function App() {
                       </div>
 
                       <div>
-                        <label htmlFor="seg-obs" className="block text-xs font-semibold text-slate-700 mb-1">
+                        <label
+                          htmlFor="seg-obs"
+                          className="block text-xs font-semibold text-slate-700 mb-1"
+                        >
                           Observaciones
                         </label>
                         <input
@@ -2929,7 +2881,7 @@ export default function App() {
                   </button>
                 </form>
 
-                {esAdmin ? (
+                {!esTecnico ? (
                   <form
                     onSubmit={handleCrearLote}
                     className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-4"
@@ -2943,7 +2895,10 @@ export default function App() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label htmlFor="lote-codigo" className="block text-xs font-semibold text-slate-700">
+                        <label
+                          htmlFor="lote-codigo"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
                           Código del lote
                         </label>
                         <input
@@ -2958,7 +2913,10 @@ export default function App() {
                       </div>
 
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label htmlFor="lote-tipo" className="block text-xs font-semibold text-slate-700">
+                        <label
+                          htmlFor="lote-tipo"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
                           Tipo de animal
                         </label>
                         <select
@@ -2977,7 +2935,10 @@ export default function App() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label htmlFor="lote-cant" className="block text-xs font-semibold text-slate-700">
+                        <label
+                          htmlFor="lote-cant"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
                           Cantidad de animales
                         </label>
                         <input
@@ -2995,7 +2956,10 @@ export default function App() {
                       </div>
 
                       <div className="bg-slate-100 rounded-xl px-3 py-2">
-                        <label htmlFor="lote-peso" className="block text-xs font-semibold text-slate-700">
+                        <label
+                          htmlFor="lote-peso"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
                           Peso promedio del lote (kg)
                         </label>
                         <input
@@ -3123,12 +3087,11 @@ export default function App() {
                 ) : (
                   <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 flex flex-col justify-center space-y-2">
                     <h2 className="text-base font-bold text-slate-900">
-                      {esTecnico ? 'Panel Técnico Veterinario' : 'Panel de Operario'}
+                      Panel Técnico Veterinario
                     </h2>
                     <p className="text-sm text-slate-600">
-                      Registra el control diario aquí y usa los símbolos del navegador para abrir{' '}
-                      <strong>Ventas y Facturas</strong>, <strong>Inventario</strong> o{' '}
-                      <strong>Reportes por Lote</strong>.
+                      Registra el control sanitario aquí y usa los símbolos del navegador para abrir{' '}
+                      <strong>Inventario</strong> o <strong>Reportes por Lote</strong>.
                     </p>
                   </div>
                 )}
@@ -3165,7 +3128,9 @@ export default function App() {
                             onClick={() => setLoteSeleccionadoId(lote.id)}
                             className="hover:bg-emerald-50/60 cursor-pointer transition"
                           >
-                            <td className="py-3 pr-4 font-semibold text-emerald-900">{lote.codigo}</td>
+                            <td className="py-3 pr-4 font-semibold text-emerald-900">
+                              {lote.codigo}
+                            </td>
                             <td className="py-3 pr-4">
                               {lote.nombre}{' '}
                               <span className="text-xs text-slate-500">({lote.especie})</span>
@@ -3175,7 +3140,8 @@ export default function App() {
                               {lote.cantidad_inicial}
                             </td>
                             <td className="py-3 pr-4">
-                              {Number(lote.peso_promedio_kg || lote.peso_inicial_animal_kg || 0)} kg
+                              {Number(lote.peso_promedio_kg || lote.peso_inicial_animal_kg || 0)}{' '}
+                              kg
                             </td>
                             <td className="py-3 space-x-1.5">
                               <button
@@ -3199,18 +3165,16 @@ export default function App() {
                               >
                                 Reportes
                               </button>
-                              {esAdmin && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleEliminarLote(lote.id);
-                                  }}
-                                  className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                                >
-                                  Eliminar
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleEliminarLote(lote.id);
+                                }}
+                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                              >
+                                Eliminar
+                              </button>
                             </td>
                           </tr>
                         ))}
@@ -3230,7 +3194,7 @@ export default function App() {
                     Ventas Directas y Facturación
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Descuenta automáticamente del inventario disponible según los precios fijados por el administrador.
+                    Descuenta del inventario disponible según los precios configurados.
                   </p>
                 </div>
                 <span
@@ -3248,7 +3212,10 @@ export default function App() {
               <form onSubmit={handleVenderProducto} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label htmlFor="venta-prod-tipo" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="venta-prod-tipo"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Tipo de Producto
                     </label>
                     <select
@@ -3273,7 +3240,10 @@ export default function App() {
 
                   {esVentaDerivado ? (
                     <div>
-                      <label htmlFor="venta-der" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="venta-der"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
                         Producto Derivado
                       </label>
                       <select
@@ -3298,7 +3268,10 @@ export default function App() {
                     </div>
                   ) : (
                     <div>
-                      <label htmlFor="venta-lote" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="venta-lote"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
                         Lote de Origen
                       </label>
                       <select
@@ -3320,7 +3293,10 @@ export default function App() {
                   )}
 
                   <div>
-                    <label htmlFor="venta-cant" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="venta-cant"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Cantidad (Disp: {dispVentaActual.disponible}
                       {esVentaDerivado && derivadoSeleccionado
                         ? ` ${derivadoSeleccionado.unidad}`
@@ -3365,7 +3341,10 @@ export default function App() {
                 {!esVentaDerivado && ventaProducto.producto_tipo === 'CARNE' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="venta-animales" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="venta-animales"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
                         Animales a Descontar
                       </label>
                       <input
@@ -3383,7 +3362,10 @@ export default function App() {
                       />
                     </div>
                     <div>
-                      <label htmlFor="venta-peso" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="venta-peso"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
                         Peso Final (Kg)
                       </label>
                       <input
@@ -3402,7 +3384,10 @@ export default function App() {
                 )}
 
                 <div>
-                  <label htmlFor="venta-desc" className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label
+                    htmlFor="venta-desc"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
                     Observación o cliente de la venta
                   </label>
                   <input
@@ -3432,42 +3417,21 @@ export default function App() {
                 onSubmit={handleCrearFacturaVenta}
                 className="pt-6 border-t border-slate-200 space-y-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">
-                      Crear Factura para Cliente (Descuenta Inventario)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Elige productos del inventario disponible; el precio unitario se carga automáticamente.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      actualizarItemsFacturaVenta([
-                        ...facturaVenta.items_factura,
-                        {
-                          origen_key: '',
-                          producto: '',
-                          producto_tipo: '',
-                          lote_id: '',
-                          derivado_id: '',
-                          mantenimiento_id: '',
-                          disponible_ref: null,
-                          cantidad: '1',
-                          precio_unitario: ''
-                        }
-                      ])
-                    }
-                    className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
-                  >
-                    + Agregar producto
-                  </button>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Crear Factura para Cliente
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Agrega los productos que necesites dentro del recuadro y genera la factura.
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
-                    <label htmlFor="fac-num" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="fac-num"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       N° Factura
                     </label>
                     <input
@@ -3482,7 +3446,10 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="fac-cli" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="fac-cli"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Cliente / Razón Social
                     </label>
                     <input
@@ -3498,7 +3465,10 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="fac-nit" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="fac-nit"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       NIT / C.C. Cliente
                     </label>
                     <input
@@ -3514,7 +3484,10 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="fac-fecha" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="fac-fecha"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Fecha Expedición
                     </label>
                     <input
@@ -3531,7 +3504,10 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label htmlFor="fac-forma" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="fac-forma"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Forma de Pago
                     </label>
                     <select
@@ -3547,7 +3523,10 @@ export default function App() {
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="fac-medio" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="fac-medio"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Medio de Pago
                     </label>
                     <select
@@ -3564,7 +3543,10 @@ export default function App() {
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="fac-iva" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="fac-iva"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       IVA (%)
                     </label>
                     <input
@@ -3583,14 +3565,38 @@ export default function App() {
                 </div>
 
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-200">
+                    <span className="text-xs font-bold text-slate-800">
+                      Productos de la Factura ({facturaVenta.items_factura.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        actualizarItemsFacturaVenta([
+                          ...facturaVenta.items_factura,
+                          {
+                            origen_key: '',
+                            producto: '',
+                            producto_tipo: '',
+                            lote_id: '',
+                            derivado_id: '',
+                            mantenimiento_id: '',
+                            disponible_ref: null,
+                            cantidad: '1',
+                            precio_unitario: ''
+                          }
+                        ])
+                      }
+                      className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                    >
+                      + Agregar producto
+                    </button>
+                  </div>
+
                   {facturaVenta.items_factura.map((item, idx) => {
                     const cantNum = Number(item.cantidad || 0);
                     const precioNum = Number(item.precio_unitario || 0);
                     const sub = cantNum * precioNum;
-                    const excedeStock =
-                      item.disponible_ref !== null &&
-                      item.disponible_ref !== undefined &&
-                      cantNum > Number(item.disponible_ref);
 
                     return (
                       <div
@@ -3602,7 +3608,7 @@ export default function App() {
                           onChange={(e) => handleSeleccionarItemInventarioFactura(idx, e.target.value)}
                           className="sm:col-span-2 border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                         >
-                          <option value="">Elegir de inventario disponible...</option>
+                          <option value="">Elegir de inventario o escribir abajo...</option>
                           {opcionesInventarioFactura.map((op) => (
                             <option key={op.key} value={op.key}>
                               {op.label}
@@ -3622,9 +3628,7 @@ export default function App() {
                             copia[idx] = { ...copia[idx], cantidad: e.target.value };
                             actualizarItemsFacturaVenta(copia);
                           }}
-                          className={`border rounded-lg px-2.5 py-2 text-xs ${
-                            excedeStock ? 'border-red-500 bg-red-50' : 'border-slate-300'
-                          }`}
+                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
                         />
 
                         <input
@@ -3632,7 +3636,6 @@ export default function App() {
                           step="any"
                           min="0"
                           required
-                          readOnly={Boolean(item.origen_key)}
                           placeholder="Precio ($)"
                           value={item.precio_unitario}
                           onChange={(e) => {
@@ -3644,11 +3647,7 @@ export default function App() {
                         />
 
                         <div className="flex items-center justify-between text-xs font-semibold text-slate-700 px-1">
-                          <span className={excedeStock ? 'text-red-600' : ''}>
-                            {excedeStock
-                              ? `Máx: ${item.disponible_ref}`
-                              : `$${sub.toLocaleString()}`}
-                          </span>
+                          <span>${sub.toLocaleString()}</span>
                           {facturaVenta.items_factura.length > 1 && (
                             <button
                               type="button"
@@ -3684,7 +3683,7 @@ export default function App() {
                   type="submit"
                   className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-lg text-sm"
                 >
-                  Emitir Factura, Descontar Inventario y Ver Documento
+                  Emitir Factura y Ver Documento
                 </button>
               </form>
 
@@ -3964,7 +3963,10 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <label htmlFor="filtro-lote-reporte" className="text-xs font-semibold text-slate-700">
+                  <label
+                    htmlFor="filtro-lote-reporte"
+                    className="text-xs font-semibold text-slate-700"
+                  >
                     Lote:
                   </label>
                   <select
@@ -3993,7 +3995,8 @@ export default function App() {
                       {lotes.find((l) => l.id === loteFiltroReporteId)?.codigo || 'Lote'} —{' '}
                       {lotes.find((l) => l.id === loteFiltroReporteId)?.nombre || ''}
                     </strong>{' '}
-                    &bull; Reportes en este lote: <strong>{seguimientosFiltradosReporte.length}</strong>
+                    &bull; Reportes en este lote:{' '}
+                    <strong>{seguimientosFiltradosReporte.length}</strong>
                   </div>
                   <button
                     type="button"
@@ -4045,15 +4048,13 @@ export default function App() {
                         </div>
                         <div className="flex items-center gap-3">
                           <span className="text-xs text-slate-400">{s.fecha_registro}</span>
-                          {esAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleEliminarRegistroLote(s)}
-                              className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                            >
-                              Eliminar
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleEliminarRegistroLote(s)}
+                            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                          >
+                            Eliminar
+                          </button>
                         </div>
                       </div>
                     );
@@ -4063,7 +4064,7 @@ export default function App() {
             </section>
           )}
 
-          {vistaActiva === 'finanzas' && esAdmin && (
+          {vistaActiva === 'finanzas' && !esTecnico && (
             <section className="space-y-6">
               <form
                 onSubmit={handleGuardarPreciosLote}
@@ -4323,7 +4324,7 @@ export default function App() {
             </section>
           )}
 
-          {vistaActiva === 'configuracion' && esAdmin && (
+          {vistaActiva === 'configuracion' && !esTecnico && (
             <section className="space-y-6">
               <form
                 onSubmit={handleGuardarConfigEmpresa}
@@ -4340,7 +4341,10 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="emp-razon" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="emp-razon"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Nombre o Razón Social
                     </label>
                     <input
@@ -4355,7 +4359,10 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="emp-nit" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="emp-nit"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       NIT
                     </label>
                     <input
@@ -4363,14 +4370,15 @@ export default function App() {
                       type="text"
                       required
                       value={datosEmpresa.nit}
-                      onChange={(e) =>
-                        setDatosEmpresa({ ...datosEmpresa, nit: e.target.value })
-                      }
+                      onChange={(e) => setDatosEmpresa({ ...datosEmpresa, nit: e.target.value })}
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                     />
                   </div>
                   <div>
-                    <label htmlFor="emp-dir" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="emp-dir"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Dirección y Ciudad/Departamento
                     </label>
                     <input
@@ -4385,7 +4393,10 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="emp-tel" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="emp-tel"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Teléfono / Contacto
                     </label>
                     <input
@@ -4399,7 +4410,10 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="emp-res" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="emp-res"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Resolución / Numeración
                     </label>
                     <input
@@ -4413,7 +4427,10 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="emp-reg" className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="emp-reg"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
                       Calidad / Régimen IVA
                     </label>
                     <input
@@ -4443,7 +4460,8 @@ export default function App() {
                       Gestión de Personal, Cuentas y Eliminación
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Trabajadores existentes ({personalCuentas.length}), cuentas temporales y eliminación.
+                      Miembros registrados ({personalCuentas.length}), cuentas temporales y
+                      eliminación.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -4461,14 +4479,14 @@ export default function App() {
                       onClick={() => setMostrarModalTrabajador(true)}
                       className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
                     >
-                      + Nuevo Trabajador
+                      + Nuevo Miembro
                     </button>
                   </div>
                 </div>
 
                 {personalCuentas.length === 0 ? (
                   <p className="text-xs text-slate-500">
-                    No hay trabajadores listados aún. Toca &ldquo;Actualizar lista&rdquo; o &ldquo;+ Nuevo Trabajador&rdquo;.
+                    No hay miembros listados aún. Toca &ldquo;+ Nuevo Miembro&rdquo; para agregar uno.
                   </p>
                 ) : (
                   <div className="divide-y border rounded-xl px-3">
@@ -4766,7 +4784,7 @@ export default function App() {
         </div>
       )}
 
-      {mostrarModalTrabajador && esAdmin && (
+      {mostrarModalTrabajador && (
         <CrearTrabajadorModal
           onClose={() => setMostrarModalTrabajador(false)}
           onCreado={(trabajador) => {
@@ -4776,7 +4794,7 @@ export default function App() {
               guardarSeguro('agro_personal_cuentas', JSON.stringify(lista));
             }
             setMensajeEstado(
-              `Trabajador ${trabajador?.nombre || 'registrado'} (${trabajador?.rol || 'OPERARIO'}) creado.`
+              `Miembro ${trabajador?.nombre || 'registrado'} (${trabajador?.rol || 'OPERARIO'}) agregado.`
             );
           }}
         />
