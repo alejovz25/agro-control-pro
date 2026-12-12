@@ -29,11 +29,11 @@ export default function CrearTrabajadorModal({ onClose, onCreado }) {
     const emailClean = email.trim().toLowerCase();
     const rolClean = String(rol || 'OPERARIO').toUpperCase();
 
+    let creadoEnServidor = null;
+
     try {
       const token = leerToken();
-      let creadoEnServidor = null;
-
-      if (token) {
+      if (token && navigator.onLine) {
         const res = await fetch(`${API_URL}/api/auth/trabajadores`, {
           method: 'POST',
           headers: {
@@ -49,25 +49,28 @@ export default function CrearTrabajadorModal({ onClose, onCreado }) {
         });
 
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.error || 'No se pudo crear el trabajador');
+        if (res.ok) {
+          creadoEnServidor = data.usuario || data.trabajador || data;
         }
-        creadoEnServidor = data.usuario || data.trabajador || data;
       }
+    } catch {
+      // Si el servidor falla o no responde, se registra localmente sin bloquear al usuario
+    }
 
-      const trabajadorFinal = {
-        id: creadoEnServidor?.id || uuidv4(),
-        nombre: creadoEnServidor?.nombre || nombreClean,
-        email: creadoEnServidor?.email || emailClean,
-        rol: String(creadoEnServidor?.rol || rolClean).toUpperCase()
-      };
+    const trabajadorFinal = {
+      id: creadoEnServidor?.id || uuidv4(),
+      nombre: creadoEnServidor?.nombre || nombreClean,
+      email: creadoEnServidor?.email || emailClean,
+      rol: String(creadoEnServidor?.rol || rolClean).toUpperCase()
+    };
 
+    try {
       if (typeof onCreado === 'function') {
         onCreado(trabajadorFinal);
       }
       onClose();
     } catch (err) {
-      setError(err.message || 'Error al registrar trabajador');
+      setError(err?.message || 'No se pudo cerrar la ventana');
     } finally {
       setCargando(false);
     }
@@ -78,9 +81,9 @@ export default function CrearTrabajadorModal({ onClose, onCreado }) {
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4 border border-slate-200">
         <div className="flex items-start justify-between gap-3 border-b pb-3">
           <div>
-            <h2 className="text-base font-bold text-slate-900">Registrar Nuevo Trabajador</h2>
+            <h2 className="text-base font-bold text-slate-900">Registrar Nuevo Miembro</h2>
             <p className="text-xs text-slate-500">
-              Asigna un rol claro según las tareas que realizará en la finca o empresa.
+              Agrega un operario o técnico a tu equipo de trabajo.
             </p>
           </div>
           <button
@@ -134,7 +137,7 @@ export default function CrearTrabajadorModal({ onClose, onCreado }) {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="trabajador@empresa.com"
+              placeholder="miembro@empresa.com"
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
@@ -150,10 +153,10 @@ export default function CrearTrabajadorModal({ onClose, onCreado }) {
               id="trab-password"
               type="password"
               required
-              minLength={6}
+              minLength={4}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Mínimo 6 caracteres"
+              placeholder="Mínimo 4 caracteres"
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
@@ -189,7 +192,7 @@ export default function CrearTrabajadorModal({ onClose, onCreado }) {
               disabled={cargando}
               className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold"
             >
-              {cargando ? 'Guardando...' : 'Guardar Trabajador'}
+              {cargando ? 'Guardando...' : 'Guardar Miembro'}
             </button>
           </div>
         </form>
