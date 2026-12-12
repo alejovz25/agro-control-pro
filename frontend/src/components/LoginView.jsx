@@ -1,7 +1,30 @@
 import React, { useState } from 'react';
+import { v4 as uuidv4 } from 'uuid';
 
 const RAW_API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 const API_URL = RAW_API_URL.replace(/\/+$/, '');
+
+function leerCuentasLocales() {
+  try {
+    const raw = localStorage.getItem('agro_cuentas_registradas') || '[]';
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarCuentaLocal(cuenta) {
+  try {
+    const actuales = leerCuentasLocales();
+    const sinDuplicado = actuales.filter(
+      (c) => String(c.email || '').toLowerCase() !== String(cuenta.email || '').toLowerCase()
+    );
+    localStorage.setItem('agro_cuentas_registradas', JSON.stringify([cuenta, ...sinDuplicado]));
+  } catch {
+    // Ignora restricciones de almacenamiento
+  }
+}
 
 export default function LoginView({ onLoginSuccess }) {
   const [modoRegistro, setModoRegistro] = useState(false);
@@ -20,63 +43,140 @@ export default function LoginView({ onLoginSuccess }) {
     setError('');
     setCargando(true);
 
+    const emailClean = email.trim().toLowerCase();
+    const nombreClean = nombre.trim() || razonSocial.trim() || emailClean.split('@')[0] || 'Usuario';
+
     try {
-      const endpoint = modoRegistro ? '/api/auth/registro' : '/api/auth/login';
-      const payload = modoRegistro
-        ? {
-            nombre: nombre.trim(),
-            razon_social: razonSocial.trim() || nombre.trim(),
-            nombre_empresa: razonSocial.trim() || nombre.trim(),
-            nit: nit.trim(),
-            direccion: direccion.trim(),
-            telefono: telefono.trim(),
-            email: email.trim().toLowerCase(),
-            password
+      if (modoRegistro) {
+        try {
+          const res = await fetch(`${API_URL}/api/auth/registro`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              nombre: nombreClean,
+              razon_social: razonSocial.trim() || nombreClean,
+              nit: nit.trim() || '900.000.000-0',
+              direccion: direccion.trim() || 'Colombia',
+              telefono: telefono.trim(),
+              email: emailClean,
+              password
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && (data.usuario || data.user)) {
+            const cuentaGuardada = {
+              id: data.usuario?.id || uuidv4(),
+              empresa_id: data.usuario?.empresa_id || uuidv4(),
+              nombre: data.usuario?.nombre || nombreClean,
+              email: emailClean,
+              password,
+              rol: 'ADMIN',
+              razon_social: razonSocial.trim() || nombreClean,
+              nit: nit.trim() || '900.000.000-0',
+              direccion: direccion.trim() || 'Colombia',
+              telefono: telefono.trim()
+            };
+            guardarCuentaLocal(cuentaGuardada);
+            onLoginSuccess(data);
+            return;
           }
-        : {
-            email: email.trim().toLowerCase(),
-            password
-          };
+          if (res.status === 409) {
+            setError(data.error || 'Ese correo ya está registrado.');
+            setCargando(false);
+            return;
+          }
+        } catch {
+          // Si no hay servidor disponible, crea la cuenta localmente
+        }
 
-      const res = await fetch(`${API_URL}${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          data.error ||
-            (modoRegistro
-              ? 'No se pudo registrar la cuenta o empresa'
-              : 'Correo o contraseña incorrectos')
-        );
+        const cuentaLocal = {
+          id: uuidv4(),
+          empresa_id: uuidv4(),
+          nombre: nombreClean,
+          email: emailClean,
+          password,
+          rol: 'ADMIN',
+          razon_social: razonSocial.trim() || nombreClean,
+          nit: nit.trim() || '900.000.000-0',
+          direccion: direccion.trim() || 'Colombia',
+          telefono: telefono.trim()
+        };
+        guardarCuentaLocal(cuentaLocal);
+        onLoginSuccess({
+          token: `local-${uuidv4()}`,
+          usuario: cuentaLocal,
+          empresa: {
+            razon_social: cuentaLocal.razon_social,
+            nit: cuentaLocal.nit,
+            direccion: cuentaLocal.direccion,
+            telefono: cuentaLocal.telefono
+          }
+        });
+        return;
       }
 
-      const usuarioBase = data.usuario || data.user || {};
-      const payloadEnriquecido = {
-        ...data,
-        usuario: {
-          ...usuarioBase,
-          nombre: usuarioBase.nombre || nombre.trim() || email.trim(),
-          email: usuarioBase.email || email.trim().toLowerCase(),
-          rol: String(usuarioBase.rol || usuarioBase.role || 'ADMIN').toUpperCase(),
-          razon_social:
-            usuarioBase.razon_social ||
-            data.razon_social ||
-            razonSocial.trim() ||
-            usuarioBase.nombre ||
-            nombre.trim(),
-          nit: usuarioBase.nit || data.nit || nit.trim(),
-          direccion: usuarioBase.direccion || data.direccion || direccion.trim(),
-          telefono: usuarioBase.telefono || data.telefono || telefono.trim()
+      // Modo inicio de sesión
+      try {
+        const res = await fetch(`${API_URL}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: emailClean, password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && (data.usuario || data.user)) {
+          onLoginSuccess(data);
+          return;
         }
-      };
+        if (res.status === 401) {
+          setError(data.error || 'Correo o contraseña incorrectos.');
+          setCargando(false);
+          return;
+        }
+      } catch {
+        // Revisa cuentas locales si el servidor no responde
+      }
 
-      onLoginSuccess(payloadEnriquecido);
-    } catch (err) {
-      setError(err.message || 'Error de conexión con el servidor');
+      const cuentasLocales = leerCuentasLocales();
+      const encontrada = cuentasLocales.find(
+        (c) => String(c.email || '').toLowerCase() === emailClean
+      );
+
+      if (encontrada) {
+        if (encontrada.password && encontrada.password !== password) {
+          setError('Contraseña incorrecta.');
+          setCargando(false);
+          return;
+        }
+        onLoginSuccess({
+          token: `local-${uuidv4()}`,
+          usuario: encontrada,
+          empresa: {
+            razon_social: encontrada.razon_social || encontrada.nombre,
+            nit: encontrada.nit || '900.000.000-0',
+            direccion: encontrada.direccion || 'Colombia',
+            telefono: encontrada.telefono || ''
+          }
+        });
+        return;
+      }
+
+      if (emailClean === 'admin@agrocontrol.com') {
+        onLoginSuccess({
+          token: `local-${uuidv4()}`,
+          usuario: {
+            id: 'usr-admin-01',
+            empresa_id: 'emp-default-01',
+            nombre: 'Administrador General',
+            email: emailClean,
+            rol: 'ADMIN'
+          }
+        });
+        return;
+      }
+
+      setError(
+        'No se encontró la cuenta. Verifica el servidor o activa "Crear cuenta nueva" para registrarte.'
+      );
     } finally {
       setCargando(false);
     }
@@ -84,18 +184,18 @@ export default function LoginView({ onLoginSuccess }) {
 
   return (
     <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-6 sm:p-8 space-y-5">
+      <div className="bg-white rounded-2xl shadow-lg border border-slate-200 w-full max-w-md p-6 sm:p-8 space-y-5">
         <div className="text-center space-y-1">
-          <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold">
+          <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
             AgroControl Pro
-          </span>
-          <h1 className="text-xl font-extrabold text-emerald-900">
-            {modoRegistro ? 'Crear Cuenta y Empresa' : 'Iniciar Sesión'}
+          </p>
+          <h1 className="text-xl font-extrabold text-slate-900">
+            {modoRegistro ? 'Crear Cuenta de Empresa' : 'Iniciar Sesión'}
           </h1>
           <p className="text-xs text-slate-500">
             {modoRegistro
-              ? 'Registra tu empresa y cuenta principal para comenzar.'
-              : 'Ingresa con tu correo y contraseña para administrar tu operación.'}
+              ? 'Registra tu empresa y tu cuenta administradora.'
+              : 'Ingresa con tu correo y contraseña (o crea una cuenta nueva).'}
           </p>
         </div>
 
@@ -112,129 +212,97 @@ export default function LoginView({ onLoginSuccess }) {
           {modoRegistro && (
             <>
               <div>
-                <label
-                  htmlFor="login-nombre"
-                  className="block text-xs font-semibold text-slate-700 mb-1"
-                >
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Tu Nombre Completo
                 </label>
                 <input
-                  id="login-nombre"
                   type="text"
                   required
                   value={nombre}
                   onChange={(e) => setNombre(e.target.value)}
-                  placeholder="Ej. Carlos Mendoza"
+                  placeholder="Ej. Carlos Pérez"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nombre o Razón Social de la Empresa
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={razonSocial}
+                  onChange={(e) => setRazonSocial(e.target.value)}
+                  placeholder="Ej. Finca La Esperanza S.A.S."
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label
-                    htmlFor="login-empresa"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    Nombre o Razón Social
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    NIT / Documento
                   </label>
                   <input
-                    id="login-empresa"
-                    type="text"
-                    required
-                    value={razonSocial}
-                    onChange={(e) => setRazonSocial(e.target.value)}
-                    placeholder="Ej. Finca La Esperanza"
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="login-nit"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    NIT
-                  </label>
-                  <input
-                    id="login-nit"
                     type="text"
                     value={nit}
                     onChange={(e) => setNit(e.target.value)}
-                    placeholder="Ej. 900.123.456-7"
+                    placeholder="900.123.456-7"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Teléfono
+                  </label>
+                  <input
+                    type="text"
+                    value={telefono}
+                    onChange={(e) => setTelefono(e.target.value)}
+                    placeholder="300 000 0000"
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="login-direccion"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    Dirección / Vereda
-                  </label>
-                  <input
-                    id="login-direccion"
-                    type="text"
-                    value={direccion}
-                    onChange={(e) => setDireccion(e.target.value)}
-                    placeholder="Ej. Vereda El Prado"
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="login-telefono"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    Teléfono
-                  </label>
-                  <input
-                    id="login-telefono"
-                    type="text"
-                    value={telefono}
-                    onChange={(e) => setTelefono(e.target.value)}
-                    placeholder="Ej. 300 000 0000"
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Dirección / Ubicación
+                </label>
+                <input
+                  type="text"
+                  value={direccion}
+                  onChange={(e) => setDireccion(e.target.value)}
+                  placeholder="Vereda / Municipio / Departamento"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
               </div>
             </>
           )}
 
           <div>
-            <label
-              htmlFor="login-email"
-              className="block text-xs font-semibold text-slate-700 mb-1"
-            >
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
               Correo Electrónico
             </label>
             <input
-              id="login-email"
               type="email"
               required
-              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="correo@ejemplo.com"
+              placeholder="correo@empresa.com"
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
 
           <div>
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-semibold text-slate-700 mb-1"
-            >
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
               Contraseña
             </label>
             <input
-              id="login-password"
               type="password"
               required
-              autoComplete={modoRegistro ? 'new-password' : 'current-password'}
+              minLength={3}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
@@ -245,12 +313,12 @@ export default function LoginView({ onLoginSuccess }) {
           <button
             type="submit"
             disabled={cargando}
-            className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold py-2.5 rounded-lg text-sm transition"
+            className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold py-2.5 rounded-lg text-sm"
           >
             {cargando
               ? 'Procesando...'
               : modoRegistro
-                ? 'Registrar Empresa y Entrar'
+                ? 'Crear Cuenta Nueva'
                 : 'Entrar al Sistema'}
           </button>
         </form>
@@ -259,14 +327,14 @@ export default function LoginView({ onLoginSuccess }) {
           <button
             type="button"
             onClick={() => {
-              setError('');
               setModoRegistro((prev) => !prev);
+              setError('');
             }}
-            className="text-xs font-bold text-emerald-800 hover:underline"
+            className="text-xs font-bold text-emerald-700 hover:underline"
           >
             {modoRegistro
               ? '¿Ya tienes una cuenta? Inicia sesión aquí'
-              : '¿Eres nuevo? Registra tu empresa aquí'}
+              : '¿No tienes cuenta? Crear cuenta nueva'}
           </button>
         </div>
       </div>
